@@ -243,6 +243,61 @@ pytest tests/test_shapefile_input.py -v
 pytest --cov=db_nvrmap
 ```
 
+## QGIS Plugin
+
+`qgis_plugin/db_nvrmap_qgis/` is a self-contained PyQGIS plugin (installable
+zip built by `qgis_plugin/package.sh`). The plugin is called **NVOR-Mate** in
+QGIS; the folder keeps its original `db_nvrmap_qgis` name because that is the
+plugin id and the settings group. It is a deliberate re-implementation of the
+core logic rather than a wrapper around it, because QGIS's Python has no
+geopandas, SQLAlchemy or openpyxl.
+
+Constraints when changing it:
+
+- Only PyQGIS, `psycopg2` and the standard library. No geopandas, no pandas, no
+  openpyxl (the EVC workbook has a built-in xlsx reader fallback in `evc.py`).
+  The reader finds the `BIOEVCCODE`/`BIOEVC` heading on the first sheet that
+  has one (skipping cover sheets and title rows) and finds the BCS column by
+  heading (`BCS`/`BCS1`/`BCS2`/conservation status), falling back to the CLI's
+  sixth column only when the heading is absent. Only EnSym 2017 reads the
+  workbook; NVRMap and EnSym 2013 do not need it.
+- `attributes.py`, `db.py`, `evc.py`, `schemas.py` and `models.py` must stay
+  free of `qgis` imports so they can be tested outside QGIS.
+- Output fields must match the schemas in `db_nvrmap/core.py`; the parity tests
+  in `qgis_plugin/tests/test_parity.py` compare the plugin with `core` field by
+  field and will fail if they drift.
+- Table and column names and the connection are configurable: `db.py` resolves
+  each configured name through the catalog (`to_regclass` / `pg_attribute`) and
+  builds SQL from the quoted result, so nothing user supplied is interpolated
+  into SQL. `COLUMN_ROLES` in `models.py` is the single list of configurable
+  columns; `default_columns()` gives the CLI names.
+- `NvrmapDb.connect` takes a `DbSettings`; with a `service` set, libpq reads
+  host/port/database/user from `pg_service.conf`.
+- Output is a memory layer by default. `RunParams.output_path` empty means the
+  task returns `(record, wkb)` pairs in `RunResult.features`, and the dialog
+  builds the `QgsVectorLayer` on the main thread with `build_memory_layer`.
+  Never create a `QgsVectorLayer` inside the background task.
+- QGIS 3 and QGIS 4 differ (`QgsGeometry.fromWkb` became an instance method,
+  enums moved to `Qgis`, Qt 6 scoped its enums); version differences belong in
+  `compat.py`.
+
+Plugin tests:
+
+```bash
+# Sample PostGIS database (needs postgis on PATH)
+qgis_plugin/tests/setup_test_db.sh start
+export NVRMAP_TEST_HOST=/tmp/nvrmap-test-db/socket NVRMAP_TEST_PORT=5432 \
+       NVRMAP_TEST_DB=gisdb_test NVRMAP_TEST_USER=postgres
+
+nix develop -c pytest qgis_plugin/tests -q          # includes CLI parity
+QT_QPA_PLATFORM=offscreen pytest qgis_plugin/tests -q   # inside QGIS's Python
+
+qgis_plugin/tests/setup_test_db.sh stop
+```
+
+Database tests and QGIS tests skip themselves when PostGIS or PyQGIS are
+missing, so the pure Python tests always run.
+
 ## Important Notes
 
 - The `Geometry` import from geoalchemy2 is required for SQLAlchemy to recognize PostGIS geometry types during table reflection
