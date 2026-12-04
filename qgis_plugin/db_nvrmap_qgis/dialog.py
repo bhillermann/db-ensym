@@ -436,11 +436,16 @@ class NvrmapDialog(QDialog):
 
         task = GenerateShapefileTask(params)
         task.logMessage.connect(self.append_log)
-        task.progressChanged.connect(self.progressBar.setValue)
+        # QgsTask reports progress as a double, but QProgressBar takes an int.
+        task.progressChanged.connect(self._on_progress)
         task.taskCompleted.connect(lambda: self._on_finished(task, True))
         task.taskTerminated.connect(lambda: self._on_finished(task, False))
         self._task = task
         QgsApplication.taskManager().addTask(task)
+
+    def _on_progress(self, value):
+        """Update the progress bar from QgsTask's floating point progress."""
+        self.progressBar.setValue(max(0, min(100, int(round(value)))))
 
     def _on_finished(self, task, success):
         self._task = None

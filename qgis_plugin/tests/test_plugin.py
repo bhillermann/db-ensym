@@ -434,6 +434,20 @@ def test_dialog_collects_pfi_input(qgis_app, settings, tmp_path):
     dialog.close()
 
 
+def test_dialog_rounds_floating_point_progress(qgis_app, settings):
+    from db_nvrmap_qgis.dialog import NvrmapDialog
+
+    dialog = NvrmapDialog(StubIface())
+    dialog.show()
+    dialog._on_progress(42.6)
+    assert dialog.progressBar.value() == 43
+    dialog._on_progress(-5)
+    assert dialog.progressBar.value() == 0
+    dialog._on_progress(105)
+    assert dialog.progressBar.value() == 100
+    dialog.close()
+
+
 def test_dialog_requires_a_selection(qgis_app, settings):
     from db_nvrmap_qgis.dialog import NvrmapDialog
 
