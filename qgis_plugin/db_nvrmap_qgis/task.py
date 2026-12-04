@@ -67,18 +67,20 @@ class GenerateShapefileTask(QgsTask):
         db = NvrmapDb.connect(params.db, password=params.db.password)
         try:
             keys = GEOMETRY_TABLES if params.mode == MODE_GEOMETRY else PFI_TABLES
-            tables = db.resolve_tables(params.table_names, keys)
-            self._log("Tables: " + ", ".join(f"{key} = {tables[key]}" for key in keys))
-            srid = db.parcel_srid(tables)
+            schema = db.resolve_schema(params.table_names, params.columns, keys)
+            self._log(
+                "Tables: " + ", ".join(f"{key} = {schema.tables[key]}" for key in keys)
+            )
+            srid = db.parcel_srid(schema)
             if srid is not None and int(srid) != DEFAULT_SRID:
                 self._log(
                     f"Warning: the parcel geometry is SRID {srid}, but the plugin "
                     f"assumes {DEFAULT_SRID}."
                 )
             if params.mode == MODE_GEOMETRY:
-                rows, view_pfis = self._rows_from_polygons(db, tables)
+                rows, view_pfis = self._rows_from_polygons(db, schema)
             else:
-                rows, view_pfis = self._rows_from_pfis(db, tables)
+                rows, view_pfis = self._rows_from_pfis(db, schema)
         finally:
             db.close()
 
@@ -122,7 +124,7 @@ class GenerateShapefileTask(QgsTask):
         self.setProgress(100.0)
 
     # -- database passes -------------------------------------------------
-    def _rows_from_polygons(self, db, tables):
+    def _rows_from_polygons(self, db, schema):
         """Clip each picked polygon against parcels, EVC and bioregions."""
         rows = []
         view_pfis = []
@@ -132,10 +134,10 @@ class GenerateShapefileTask(QgsTask):
             self.setProgress(90.0 * (index - 1) / max(total, 1))
             self._log(f"Processing {polygon.label} ({index}/{total}) ...")
 
-            if db.count_parcels(polygon.wkb, tables) == 0:
+            if db.count_parcels(polygon.wkb, schema) == 0:
                 self._log(f"  No cadastral parcels intersect {polygon.label}, skipped.")
                 continue
-            found = db.fetch_for_geometry(polygon.wkb, tables)
+            found = db.fetch_for_geometry(polygon.wkb, schema)
             if not found:
                 self._log(f"  No EVC/bioregion data for {polygon.label}, skipped.")
                 continue
@@ -154,18 +156,18 @@ class GenerateShapefileTask(QgsTask):
             )
         return rows, view_pfis
 
-    def _rows_from_pfis(self, db, tables):
+    def _rows_from_pfis(self, db, schema):
         """Look parcels up by PFI, then clip them against EVC and bioregions."""
         pfis = list(dict.fromkeys(self.params.pfis))  # de-duplicate, keep order
         self._log(f"Resolving {len(pfis)} PFI value(s) ...")
-        view_pfis = db.resolve_parcel_pfis(pfis, tables, self.params.property_view)
+        view_pfis = db.resolve_parcel_pfis(pfis, schema, self.params.property_view)
         if not view_pfis:
             raise ValueError("No parcel view PFIs matched the supplied PFI values.")
         view_pfis = list(dict.fromkeys(view_pfis))
 
         self._check_cancelled()
         self.setProgress(40.0)
-        rows = db.fetch_for_pfis(view_pfis, tables)
+        rows = db.fetch_for_pfis(view_pfis, schema)
         if not rows:
             raise ValueError(
                 "No EVC/bioregion data was found for the resolved parcel view PFIs."

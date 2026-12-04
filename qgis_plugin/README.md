@@ -12,8 +12,8 @@ writes the shapefile, then adds it to the map.
 - QGIS 3.22 or newer (developed against 4.0.3 and 3.44 LTR)
 - A PostGIS database with the tables the CLI needs: `parcel_view`,
   `nv1750_evc`, `bioregions`, and for PFI mode also `parcel_property`,
-  `parcel_detail` and `property_detail`. Table names are configurable, so a
-  database that uses different names is fine.
+  `parcel_detail` and `property_detail`. Table and column names are
+  configurable, so a database that uses different names is fine.
 - The EVC benchmark workbook (`EVC benchmark data - external use.xlsx`)
 
 No extra Python packages are needed. The plugin uses only what QGIS ships with:
@@ -49,14 +49,17 @@ To install by hand, unzip into your QGIS profile's plugin folder:
 | Service | A `pg_service.conf` entry, e.g. `vegdb`. When set, host, port, database and user come from the service file |
 | Copy a QGIS connection | Fills the fields above from a PostGIS connection you already have in QGIS, including its stored password |
 | Password | Stored encrypted in the QGIS auth manager if you tick the box. Otherwise the plugin reads `NVRMAP_DB_PASSWORD`, `pgpass` or `PGPASSWORD`, or asks when a run starts |
-| Table names | One field per table (see below) |
+| Table and column names | One field per table and per column (see below) |
 | EVC benchmark workbook | Path to the Excel file used for BCS lookups |
 | Default project, collector | Prefill the main dialog (`prop_id` / `HH_PAI` and `cp` / `HH_CP`) |
 | Default gain score, habitat score | Used unless you override the gain score per run |
 | Default output folder | Where the suggested output path starts |
 
-**Test connection** connects, looks every table up, and reports the names it
-found (or which ones are missing).
+**Test connection** connects, looks every table and column up, and reports the
+names it found (or which ones are missing, together with the names the table
+does have). **Load columns from the database** fills each column field with the
+real names from the database, which is the quickest way to fix a renamed
+column.
 
 ### Connecting with a service
 
@@ -72,10 +75,11 @@ If no password is stored and the service connects without one (service file,
 connection** fills in either a service name or the host details, and reuses the
 password QGIS already has for that connection.
 
-### Different table names
+### Different table and column names
 
-Each of the six tables has its own field in Settings, so a newer database with
-different names works without code changes:
+Each of the six tables has its own field in Settings, and so does every column
+the plugin reads, so a newer database with different names works without code
+changes:
 
 | Role | Default |
 | --- | --- |
@@ -86,14 +90,27 @@ different names works without code changes:
 | Parcel detail | `parcel_detail` |
 | Property detail | `property_detail` |
 
-Schema qualified names work (`gis.parcel_view`), and quoting works for case
-sensitive tables (`gis."ParcelView"`). Names are looked up in the catalog
-before any query runs, so a typo or a missing schema is reported up front
-instead of failing mid-run. Column names are assumed to be the ones the CLI
-uses (`pfi`, `view_pfi`, `pr_pfi`, `parcel_pfi`, `geom`, `evc`, `x_evcname`,
-`bioregcode`, `bioregion`).
+| Column | Default |
+| --- | --- |
+| Parcel PFI, parcel geometry | `pfi`, `geom` |
+| EVC code, EVC geometry | `evc`, `geom` |
+| Bioregion code, bioregion geometry | `bioregcode`, `geom` |
+| Property PFI, parcel PFI | `pr_pfi`, `parcel_pfi` |
+| Parcel detail PFI, parcel view PFI | `pfi`, `view_pfi` |
+| Property detail PFI, property view PFI | `pfi`, `view_pfi` |
 
-**Reset to defaults** puts the original names back.
+Schema qualified names work (`gis.parcel_view`), and quoting works for case
+sensitive names (`gis."ParcelView"`, `"BioRegCode"`). Names are looked up in
+the catalog before any query runs, so a typo or a missing schema is reported up
+front instead of failing mid-run. A name that differs only in case is accepted
+and matched to the real spelling.
+
+Some databases name the bioregion code column `bioregion` rather than
+`bioregcode`. In that case set **Bioregions: Bioregion code** to `bioregion`.
+The output field is still called `bioregcode`, as required by the output
+schemas.
+
+**Reset names to defaults** puts the original table and column names back.
 
 ## Use
 

@@ -5,7 +5,11 @@ import pytest
 pytest.importorskip("qgis.core")
 
 from db_nvrmap_qgis import config  # noqa: E402
-from db_nvrmap_qgis.models import DbSettings, TableNames  # noqa: E402
+from db_nvrmap_qgis.models import (  # noqa: E402
+    DbSettings,
+    TableNames,
+    default_columns,
+)
 
 
 class FakeSettings:
@@ -72,6 +76,7 @@ def test_defaults_when_nothing_is_saved(fake_settings):
     assert values.db.port == 5432
     assert values.db.service == ""
     assert values.tables == TableNames()
+    assert values.columns == default_columns()
     assert values.add_to_map is True
 
 
@@ -93,6 +98,7 @@ def test_settings_round_trip(fake_settings):
         output_dir="/tmp/out",
         add_to_map=False,
         tables=TableNames(parcel_view="gis.parcels", bioregions="gis.bioregion"),
+        columns={**default_columns(), "bioregions.bioregcode": "region_code"},
     )
     config.save_settings(saved)
     loaded = config.load_settings()
@@ -110,6 +116,8 @@ def test_settings_round_trip(fake_settings):
     assert loaded.tables.bioregions == "gis.bioregion"
     # Untouched names keep their defaults.
     assert loaded.tables.nv1750_evc == "nv1750_evc"
+    assert loaded.columns["bioregions.bioregcode"] == "region_code"
+    assert loaded.columns["nv1750_evc.evc"] == "evc"
 
 
 def test_service_is_saved(fake_settings):
@@ -186,6 +194,7 @@ def test_dialog_saves_a_service_and_table_names(dialog, monkeypatch):
     dialog.serviceRadio.setChecked(True)
     dialog.serviceCombo.setCurrentText("vegdb")
     dialog.tableEdits["parcel_view"].setText("gis.parcels")
+    dialog.columnEdits["bioregions.bioregcode"].setCurrentText("region_code")
 
     assert not dialog.hostEdit.isEnabled()
     assert dialog.serviceCombo.isEnabled()
@@ -194,6 +203,8 @@ def test_dialog_saves_a_service_and_table_names(dialog, monkeypatch):
     assert saved["db"].service == "vegdb"
     assert saved["tables"].parcel_view == "gis.parcels"
     assert saved["tables"].bioregions == "bioregions"
+    assert saved["columns"]["bioregions.bioregcode"] == "region_code"
+    assert saved["columns"]["parcel_view.pfi"] == "pfi"
 
 
 def test_dialog_requires_a_service_name(dialog):
@@ -216,10 +227,18 @@ def test_dialog_requires_every_table_name(dialog):
         dialog._collect()
 
 
-def test_dialog_resets_table_names(dialog):
+def test_dialog_requires_every_column_name(dialog):
+    dialog.columnEdits["bioregions.bioregcode"].setCurrentText("")
+    with pytest.raises(ValueError, match="bioregions.bioregcode"):
+        dialog._collect()
+
+
+def test_dialog_resets_names(dialog):
     dialog.tableEdits["parcel_view"].setText("gis.parcels")
-    dialog._reset_table_names()
+    dialog.columnEdits["bioregions.bioregcode"].setCurrentText("region_code")
+    dialog._reset_names()
     assert dialog.tableEdits["parcel_view"].text() == "parcel_view"
+    assert dialog.columnEdits["bioregions.bioregcode"].currentText() == "bioregcode"
 
 
 def test_dialog_copies_a_qgis_connection(dialog, fake_settings):

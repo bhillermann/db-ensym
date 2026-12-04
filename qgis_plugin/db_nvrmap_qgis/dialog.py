@@ -320,6 +320,7 @@ class NvrmapDialog(QDialog):
             gain_score=settings.gain_score,
             habitat_score=settings.habitat_score,
             table_names=settings.tables,
+            columns=dict(settings.columns),
         )
 
         gain_text = self.gainEdit.text().strip()

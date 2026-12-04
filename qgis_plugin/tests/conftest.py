@@ -90,6 +90,14 @@ def tables(db):
 
 
 @pytest.fixture
+def schema(db):
+    """The default table and column names, resolved against the database."""
+    from db_nvrmap_qgis.models import TableNames, default_columns
+
+    return db.resolve_schema(TableNames(), default_columns())
+
+
+@pytest.fixture
 def service_file(tmp_path, db_settings, monkeypatch):
     """A pg_service.conf pointing at the sample database, via PGSERVICEFILE."""
     path = tmp_path / "pg_service.conf"

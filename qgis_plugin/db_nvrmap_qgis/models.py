@@ -17,6 +17,29 @@ PFI_TABLES = GEOMETRY_TABLES + (
     "property_detail",
 )
 
+#: The columns the plugin reads: (key, table role, default name, label).
+#: Only the columns that affect the output are listed; ``x_evcname`` and the
+#: bioregion name are not used, so they are not required.
+COLUMN_ROLES = (
+    ("parcel_view.pfi", "parcel_view", "pfi", "Parcel PFI"),
+    ("parcel_view.geom", "parcel_view", "geom", "Parcel geometry"),
+    ("nv1750_evc.evc", "nv1750_evc", "evc", "EVC code"),
+    ("nv1750_evc.geom", "nv1750_evc", "geom", "EVC geometry"),
+    ("bioregions.bioregcode", "bioregions", "bioregcode", "Bioregion code"),
+    ("bioregions.geom", "bioregions", "geom", "Bioregion geometry"),
+    ("parcel_property.pr_pfi", "parcel_property", "pr_pfi", "Property PFI"),
+    ("parcel_property.parcel_pfi", "parcel_property", "parcel_pfi", "Parcel PFI"),
+    ("parcel_detail.pfi", "parcel_detail", "pfi", "Parcel PFI"),
+    ("parcel_detail.view_pfi", "parcel_detail", "view_pfi", "Parcel view PFI"),
+    ("property_detail.pfi", "property_detail", "pfi", "Property PFI"),
+    ("property_detail.view_pfi", "property_detail", "view_pfi", "Property view PFI"),
+)
+
+
+def default_columns() -> dict[str, str]:
+    """The column names the CLI expects, keyed by role."""
+    return {key: default for key, _table, default, _label in COLUMN_ROLES}
+
 
 @dataclass
 class DbSettings:
@@ -87,6 +110,7 @@ class RunParams:
     pfis: list[str] = field(default_factory=list)
     property_view: bool = False
     table_names: TableNames = field(default_factory=TableNames)
+    columns: dict[str, str] = field(default_factory=default_columns)
 
 
 @dataclass

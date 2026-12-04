@@ -1,4 +1,4 @@
-"""Settings dialog: database connection, table names, EVC workbook, defaults."""
+"""Settings dialog: database connection, table and column names, defaults."""
 
 import os
 
@@ -22,7 +22,7 @@ from qgis.PyQt.QtWidgets import (
 from . import config
 from .compat import combo_no_insert_policy, password_echo_mode
 from .db import DatabaseError, NvrmapDb
-from .models import PFI_TABLES, TableNames
+from .models import COLUMN_ROLES, PFI_TABLES, TableNames, default_columns
 
 TABLE_LABELS = {
     "parcel_view": "Parcel view",
@@ -33,6 +33,11 @@ TABLE_LABELS = {
     "property_detail": "Property detail",
 }
 
+NAME_TOOLTIP = (
+    "Schema qualified names are fine, e.g. gis.parcel_view. Quote the name to "
+    'match a case sensitive table, e.g. gis."ParcelView".'
+)
+
 
 class SettingsDialog(QDialog):
     """Edit the plugin settings, including the database connection."""
@@ -40,7 +45,7 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("db-nvrmap settings")
-        self.setMinimumWidth(560)
+        self.setMinimumWidth(600)
         self._settings = config.load_settings()
         self._build_ui()
         self._load()
@@ -100,22 +105,34 @@ class SettingsDialog(QDialog):
         connection_form.addRow("", self.authInfoLabel)
         layout.addWidget(connection_box)
 
-        # Table names
-        tables_box = QGroupBox("Table names")
-        tables_form = QFormLayout(tables_box)
+        # Names
+        names_box = QGroupBox("Table and column names")
+        names_form = QFormLayout(names_box)
         self.tableEdits = {}
         for key in PFI_TABLES:
             edit = QLineEdit()
-            edit.setToolTip(
-                "Schema qualified names are fine, e.g. gis.parcel_view. Quote the "
-                'name to match a case sensitive table, e.g. gis."ParcelView".'
-            )
+            edit.setToolTip(NAME_TOOLTIP)
             self.tableEdits[key] = edit
-            tables_form.addRow(TABLE_LABELS.get(key, key), edit)
-        reset = QPushButton("Reset to defaults")
-        reset.clicked.connect(self._reset_table_names)
-        tables_form.addRow("", reset)
-        layout.addWidget(tables_box)
+            names_form.addRow(f"{TABLE_LABELS.get(key, key)} table", edit)
+
+        self.columnEdits = {}
+        for key, table_role, default, label in COLUMN_ROLES:
+            combo = QComboBox()
+            combo.setEditable(True)
+            combo.setInsertPolicy(combo_no_insert_policy())
+            combo.setPlaceholderText(default)
+            self.columnEdits[key] = combo
+            names_form.addRow(f"{TABLE_LABELS.get(table_role, table_role)}: {label}", combo)
+
+        load_columns = QPushButton("Load columns from the database")
+        load_columns.clicked.connect(self.load_columns)
+        reset = QPushButton("Reset names to defaults")
+        reset.clicked.connect(self._reset_names)
+        names_row = QHBoxLayout()
+        names_row.addWidget(load_columns)
+        names_row.addWidget(reset)
+        names_form.addRow("", names_row)
+        layout.addWidget(names_box)
 
         # Everything else
         other_box = QGroupBox("Other settings")
@@ -195,6 +212,8 @@ class SettingsDialog(QDialog):
         self._update_auth_info()
         for key, edit in self.tableEdits.items():
             edit.setText(getattr(settings.tables, key))
+        for key, combo in self.columnEdits.items():
+            combo.setCurrentText(settings.columns.get(key, ""))
         self.evcPathEdit.setText(settings.evc_path)
         self.projectEdit.setText(settings.project)
         self.collectorEdit.setText(settings.collector)
@@ -244,10 +263,12 @@ class SettingsDialog(QDialog):
         else:
             self.authInfoLabel.setText("No stored password.")
 
-    def _reset_table_names(self):
+    def _reset_names(self):
         defaults = TableNames()
         for key, edit in self.tableEdits.items():
             edit.setText(getattr(defaults, key))
+        for key, combo in self.columnEdits.items():
+            combo.setCurrentText(default_columns()[key])
 
     def _browse_evc(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -300,6 +321,12 @@ class SettingsDialog(QDialog):
                 raise ValueError(f"Enter a table name for {TABLE_LABELS.get(key, key)}.")
             setattr(values.tables, key, name)
 
+        for key, combo in self.columnEdits.items():
+            name = combo.currentText().strip()
+            if not name:
+                raise ValueError(f"Enter a column name for {key}.")
+            values.columns[key] = name
+
         for text, label, attribute in (
             (self.gainEdit.text(), "gain score", "gain_score"),
             (self.habitatEdit.text(), "habitat score", "habitat_score"),
@@ -313,7 +340,49 @@ class SettingsDialog(QDialog):
     def _password_for_test(self, values):
         return self.passwordEdit.text() or config.resolve_password(values.authcfg) or ""
 
+    def _populate_columns(self, available):
+        """Offer the real column names of each table in the column fields."""
+        for key, table_role, _default, _label in COLUMN_ROLES:
+            combo = self.columnEdits[key]
+            current = combo.currentText()
+            combo.clear()
+            combo.addItems(available.get(table_role, []))
+            if current:
+                combo.setCurrentText(current)
+
     # -- actions ---------------------------------------------------------
+    def load_columns(self):
+        """Fill the column fields with the names each table really has."""
+        try:
+            values = self._collect()
+        except ValueError as exc:
+            QMessageBox.warning(self, "db-nvrmap", str(exc))
+            return
+
+        try:
+            db = NvrmapDb.connect(values.db, password=self._password_for_test(values))
+        except Exception as exc:  # noqa: BLE001 - shown to the user
+            QMessageBox.critical(self, "Connection failed", str(exc))
+            return
+
+        try:
+            try:
+                tables = db.resolve_tables(values.tables)
+            except DatabaseError as exc:
+                QMessageBox.warning(self, "Tables not found", str(exc))
+                return
+            available = {role: db.table_columns(table) for role, table in tables.items()}
+        finally:
+            db.close()
+
+        self._populate_columns(available)
+        QMessageBox.information(
+            self,
+            "Columns loaded",
+            "Each column field now offers the names that table has. Pick the "
+            "right one, then Save.",
+        )
+
     def test_connection(self):
         """Try the connection details on the form and report the result."""
         try:
@@ -329,16 +398,26 @@ class SettingsDialog(QDialog):
             return
 
         try:
-            tables = db.resolve_tables(values.tables)
-        except DatabaseError as exc:
-            QMessageBox.warning(self, "Connected, but tables are missing", str(exc))
-            return
+            try:
+                tables = db.resolve_tables(values.tables)
+            except DatabaseError as exc:
+                QMessageBox.warning(self, "Connected, but tables are missing", str(exc))
+                return
+            available = {role: db.table_columns(table) for role, table in tables.items()}
+            self._populate_columns(available)
+            try:
+                db.resolve_columns(tables, values.columns)
+            except DatabaseError as exc:
+                QMessageBox.warning(self, "Connected, but columns are missing", str(exc))
+                return
         finally:
             db.close()
 
         found = "\n".join(f"{key}: {table}" for key, table in tables.items())
         QMessageBox.information(
-            self, "Connection OK", "Connected, and every table was found:\n\n" + found
+            self,
+            "Connection OK",
+            "Connected, and every table and column was found:\n\n" + found,
         )
 
     def save(self):

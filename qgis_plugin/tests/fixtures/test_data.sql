@@ -68,3 +68,23 @@ CREATE OR REPLACE VIEW v2.property_detail_v2 AS SELECT * FROM public.property_de
 
 -- A case sensitive name, which only resolves when it is quoted.
 CREATE OR REPLACE VIEW v2."ParcelView" AS SELECT * FROM public.parcel_view;
+
+-- Different column names as well, and without the columns the plugin does not
+-- need (the EVC name and the bioregion name).
+CREATE SCHEMA IF NOT EXISTS v3;
+CREATE OR REPLACE VIEW v3.parcels AS
+    SELECT pfi AS parcel_pfi, geom AS geometry FROM public.parcel_view;
+CREATE OR REPLACE VIEW v3.evc AS
+    SELECT evc AS evc_code, geom AS geometry FROM public.nv1750_evc;
+CREATE OR REPLACE VIEW v3.bioregion AS
+    SELECT bioregcode AS code, geom AS geometry FROM public.bioregions;
+CREATE OR REPLACE VIEW v3.parcel_property_link AS
+    SELECT pr_pfi AS property_pfi, parcel_pfi FROM public.parcel_property;
+CREATE OR REPLACE VIEW v3.parcel_detail_v2 AS
+    SELECT pfi AS parcel_pfi, view_pfi AS parcel_view_pfi FROM public.parcel_detail;
+CREATE OR REPLACE VIEW v3.property_detail_v2 AS
+    SELECT pfi AS property_pfi, view_pfi AS property_view_pfi FROM public.property_detail;
+
+-- A mixed case column name.
+CREATE OR REPLACE VIEW v3."BioregionMixed" AS
+    SELECT bioregcode AS "BioRegCode", geom FROM public.bioregions;

@@ -121,8 +121,8 @@ def assert_matches_cli(records, rows, cli_gdf, output_format):
 
 
 @pytest.mark.parametrize("output_format", FORMATS)
-def test_pfi_mode_matches_the_cli(core, db, tables, benchmark, output_format):
-    rows = db.fetch_for_pfis([1], tables)
+def test_pfi_mode_matches_the_cli(core, db, schema, benchmark, output_format):
+    rows = db.fetch_for_pfis([1], schema)
     records = plugin_records(rows, ["1"], output_format, benchmark)
 
     options = core.ProcessingOptions(
@@ -134,7 +134,7 @@ def test_pfi_mode_matches_the_cli(core, db, tables, benchmark, output_format):
 
 
 @pytest.mark.parametrize("output_format", FORMATS)
-def test_geometry_mode_matches_the_cli(core, db, tables, benchmark, tmp_path, output_format):
+def test_geometry_mode_matches_the_cli(core, db, schema, benchmark, tmp_path, output_format):
     import geopandas as gpd
     from shapely.geometry import box
 
@@ -144,7 +144,7 @@ def test_geometry_mode_matches_the_cli(core, db, tables, benchmark, tmp_path, ou
         input_path
     )
 
-    rows = db.fetch_for_geometry(boundary.wkb, tables)
+    rows = db.fetch_for_geometry(boundary.wkb, schema)
     for row in rows:  # the task assigns the site key
         row["view_pfi"] = "0"
     records = plugin_records(rows, ["0"], output_format, benchmark)
@@ -159,7 +159,7 @@ def test_geometry_mode_matches_the_cli(core, db, tables, benchmark, tmp_path, ou
     assert_matches_cli(records, rows, cli_gdf, output_format)
 
 
-def test_multi_pfi_numbering(core, db, tables, benchmark):
+def test_multi_pfi_numbering(core, db, schema, benchmark):
     """Each parcel gets its own site, which the CLI does not manage.
 
     ``db_nvrmap.core`` keys its site lookup on the PFI values as strings while
@@ -167,7 +167,7 @@ def test_multi_pfi_numbering(core, db, tables, benchmark):
     ``parcel_view.pfi`` every row falls back to site 1. The plugin normalises
     both sides, so each parcel becomes its own site.
     """
-    rows = db.fetch_for_pfis([1, 2], tables)
+    rows = db.fetch_for_pfis([1, 2], schema)
     records = plugin_records(rows, ["1", "2"], NVRMAP, benchmark)
 
     zones_by_site = {}
@@ -182,9 +182,9 @@ def test_multi_pfi_numbering(core, db, tables, benchmark):
     assert set(cli_gdf["site_id"]) == {1}
 
 
-def test_property_view_pfis_match_the_cli(core, db, tables, benchmark):
+def test_property_view_pfis_match_the_cli(core, db, schema, benchmark):
     rows = db.fetch_for_pfis(
-        db.resolve_parcel_pfis([500], tables, property_view=True), tables
+        db.resolve_parcel_pfis([500], schema, property_view=True), schema
     )
     records = plugin_records(rows, ["1"], NVRMAP, benchmark)
 

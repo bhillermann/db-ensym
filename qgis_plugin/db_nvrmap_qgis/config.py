@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 
 from qgis.core import QgsApplication, QgsAuthMethodConfig, QgsSettings
 
-from .models import PFI_TABLES, DbSettings, TableNames
+from .models import COLUMN_ROLES, PFI_TABLES, DbSettings, TableNames, default_columns
 
 GROUP = "db-nvrmap"
 PASSWORD_ENV_VAR = "NVRMAP_DB_PASSWORD"
@@ -37,6 +37,7 @@ class PluginSettings:
     output_dir: str = ""
     add_to_map: bool = True
     tables: TableNames = field(default_factory=TableNames)
+    columns: dict = field(default_factory=default_columns)
 
 
 def _key(name):
@@ -75,6 +76,10 @@ def load_settings():
     tables = TableNames(
         **{key: _text(settings, f"tables/{key}", key) for key in PFI_TABLES}
     )
+    columns = {
+        key: _text(settings, f"columns/{key}", default)
+        for key, _table, default, _label in COLUMN_ROLES
+    }
     return PluginSettings(
         db=db,
         authcfg=_text(settings, "db/authcfg", ""),
@@ -88,6 +93,7 @@ def load_settings():
         output_dir=_text(settings, "output/dir", ""),
         add_to_map=_flag(settings, "output/add_to_map", True),
         tables=tables,
+        columns=columns,
     )
 
 
@@ -109,6 +115,8 @@ def save_settings(values):
     settings.setValue(_key("output/add_to_map"), bool(values.add_to_map))
     for key in PFI_TABLES:
         settings.setValue(_key(f"tables/{key}"), getattr(values.tables, key))
+    for key, _table, default, _label in COLUMN_ROLES:
+        settings.setValue(_key(f"columns/{key}"), values.columns.get(key, default))
     settings.sync()
 
 
