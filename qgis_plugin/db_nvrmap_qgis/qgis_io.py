@@ -1,4 +1,4 @@
-"""PyQGIS glue: read the selection, write the shapefile, load the result."""
+"""PyQGIS glue: read the selection and turn results into layers or shapefiles."""
 
 import os
 from datetime import date, datetime
@@ -266,6 +266,47 @@ def write_shapefile(path, output_format, features, transform_context=None, log=N
     if errors and log is not None:
         log(f"{len(errors)} feature(s) could not be written: {errors[0]}")
     return written, skipped
+
+
+def build_memory_layer(output_format, features, name="NVOR-Mate result", log=None):
+    """Build an in-memory layer from ``(record, wkb)`` pairs.
+
+    Returns ``(layer, written, skipped)``. This must run on the main thread,
+    because the layer becomes part of the project. Non-polygon results are
+    skipped, exactly like the shapefile writer.
+    """
+    features = list(features)
+    fields, grown = _widened_fields(output_format, [record for record, _ in features])
+    names = field_names(output_format)
+    if log is not None:
+        for field_name, old, new in grown:
+            log(f"Field {field_name} widened from {old} to {new} characters to fit the data.")
+
+    layer = QgsVectorLayer(f"MultiPolygon?crs={DEFAULT_CRS}", name, "memory")
+    if not layer.isValid():
+        raise OSError("Could not create a memory layer.")
+    provider = layer.dataProvider()
+    provider.addAttributes([fields.at(index) for index in range(fields.count())])
+    layer.updateFields()
+
+    built = []
+    skipped = 0
+    for record, wkb in features:
+        geometry = polygon_geometry(wkb)
+        if geometry is None:
+            skipped += 1
+            continue
+        feature = QgsFeature(layer.fields())
+        feature.setGeometry(geometry)
+        feature.setAttributes([_attribute(record.get(field)) for field in names])
+        built.append(feature)
+
+    if not built:
+        raise ValueError("No polygon features could be added to the memory layer.")
+    if not provider.addFeatures(built):
+        raise ValueError("QGIS could not add the features to the memory layer.")
+    layer.updateExtents()
+    return layer, len(built), skipped
 
 
 def load_shapefile_layer(path, name=None):

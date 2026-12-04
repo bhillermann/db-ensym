@@ -209,6 +209,25 @@ def test_task_from_property_view_pfis(qgis_app, settings, tmp_path):
     assert task.result.written == 3
 
 
+def test_task_without_an_output_path_keeps_features_in_memory(
+    qgis_app, settings, tmp_path
+):
+    layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])
+    layer.selectAll()
+    params = base_params(settings, tmp_path, "unused.shp")
+    params.mode = MODE_GEOMETRY
+    params.polygons = selected_polygons(layer)
+    params.output_path = ""
+
+    task, finished, messages = run_task(params)
+    assert finished is True, task.error
+    assert task.result.output_path is None
+    assert task.result.written == 3
+    assert len(task.result.features) == 3
+    assert not os.path.exists(str(tmp_path / "unused.shp"))
+    assert any("memory layer" in message for message in messages)
+
+
 def test_task_ensym_2017_output(qgis_app, settings, tmp_path):
     layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])
     layer.selectAll()
@@ -392,6 +411,7 @@ def test_dialog_collects_geometry_input(qgis_app, settings, tmp_path):
     assert dialog.current_layer() is layer
     assert "2 selected" in dialog.selectionLabel.text()
 
+    dialog.saveToFileCheck.setChecked(True)
     dialog.outputEdit.setText(str(tmp_path / "result"))
     params = dialog._collect_params()
     assert params.mode == MODE_GEOMETRY
@@ -424,6 +444,7 @@ def test_dialog_collects_pfi_input(qgis_app, settings, tmp_path):
     dialog.pfiFieldCombo.setCurrentText("pfi")
     dialog.propertyRadio.setChecked(True)
     dialog.gainEdit.setText("0.35")
+    dialog.saveToFileCheck.setChecked(True)
     dialog.outputEdit.setText(str(tmp_path / "pfi_out.shp"))
 
     params = dialog._collect_params()
@@ -431,6 +452,33 @@ def test_dialog_collects_pfi_input(qgis_app, settings, tmp_path):
     assert params.pfis == ["378176", "87654321"]
     assert params.property_view is True
     assert params.gain_score == 0.35
+    dialog.close()
+
+
+def test_dialog_defaults_to_a_memory_layer(qgis_app, settings, tmp_path):
+    from db_nvrmap_qgis.dialog import NvrmapDialog
+
+    iface = StubIface()
+    layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])
+    layer.selectAll()
+    iface._active_layer = layer
+
+    dialog = NvrmapDialog(iface)
+    dialog.show()
+    assert not dialog.saveToFileCheck.isChecked()
+    assert not dialog.outputEdit.isEnabled()
+    assert not dialog.browseButton.isEnabled()
+    assert dialog.addToMapCheck.isChecked()
+    assert not dialog.addToMapCheck.isEnabled()
+
+    params = dialog._collect_params()
+    assert params.output_path == ""
+
+    dialog.saveToFileCheck.setChecked(True)
+    assert dialog.outputEdit.isEnabled()
+    assert dialog.browseButton.isEnabled()
+    assert dialog.addToMapCheck.isEnabled()
+    assert dialog.outputEdit.text().endswith(".shp")
     dialog.close()
 
 
@@ -528,6 +576,7 @@ def test_dialog_asks_before_overwriting(qgis_app, settings, tmp_path, monkeypatc
 
     dialog = NvrmapDialog(iface)
     dialog.show()
+    dialog.saveToFileCheck.setChecked(True)
     dialog.outputEdit.setText(str(existing))
 
     monkeypatch.setattr(

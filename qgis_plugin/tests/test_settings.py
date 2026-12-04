@@ -78,6 +78,7 @@ def test_defaults_when_nothing_is_saved(fake_settings):
     assert values.tables == TableNames()
     assert values.columns == default_columns()
     assert values.add_to_map is True
+    assert values.save_to_file is False
 
 
 def test_settings_round_trip(fake_settings):
@@ -97,6 +98,7 @@ def test_settings_round_trip(fake_settings):
         habitat_score=0.5,
         output_dir="/tmp/out",
         add_to_map=False,
+        save_to_file=True,
         tables=TableNames(parcel_view="gis.parcels", bioregions="gis.bioregion"),
         columns={**default_columns(), "bioregions.bioregcode": "region_code"},
     )
@@ -112,6 +114,7 @@ def test_settings_round_trip(fake_settings):
     assert loaded.habitat_score == pytest.approx(0.5)
     assert loaded.output_dir == "/tmp/out"
     assert loaded.add_to_map is False
+    assert loaded.save_to_file is True
     assert loaded.tables.parcel_view == "gis.parcels"
     assert loaded.tables.bioregions == "gis.bioregion"
     # Untouched names keep their defaults.

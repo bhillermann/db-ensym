@@ -12,7 +12,7 @@ from .models import GEOMETRY_TABLES, MODE_GEOMETRY, PFI_TABLES, RunParams, RunRe
 from .qgis_io import write_shapefile
 from .schemas import DEFAULT_SRID, ENSYM_2017
 
-LOG_TAG = "db-nvrmap"
+LOG_TAG = "NVOR-Mate"
 
 
 class _Cancelled(Exception):
@@ -20,7 +20,7 @@ class _Cancelled(Exception):
 
 
 class GenerateShapefileTask(QgsTask):
-    """Generate a shapefile from the picked polygons or PFIs.
+    """Generate output from the picked polygons or PFIs.
 
     The task never touches the GUI. It reports progress through the normal
     :class:`QgsTask` signals and log lines through :attr:`logMessage`.
@@ -28,7 +28,7 @@ class GenerateShapefileTask(QgsTask):
 
     logMessage = pyqtSignal(str)
 
-    def __init__(self, params: RunParams, description="Generating shapefile"):
+    def __init__(self, params: RunParams, description="Generating output"):
         super().__init__(description, QgsTask.CanCancel)
         self.params = params
         self.result = RunResult()
@@ -109,19 +109,30 @@ class GenerateShapefileTask(QgsTask):
         )
 
         self._check_cancelled()
-        self._log(f"Writing {params.output_path} ...")
-        written, skipped = write_shapefile(
-            params.output_path,
-            params.output_format,
-            # build_records returns one record per row, in the same order.
-            [(records[index], rows[index]["geom_wkb"]) for index in range(len(rows))],
-            log=self._log,
-        )
-        if skipped:
-            self._log(f"Skipped {skipped} non-polygon result(s).")
+        # build_records returns one record per row, in the same order.
+        features = [
+            (records[index], rows[index]["geom_wkb"]) for index in range(len(rows))
+        ]
+        if params.output_path:
+            self._log(f"Writing {params.output_path} ...")
+            written, skipped = write_shapefile(
+                params.output_path,
+                params.output_format,
+                features,
+                log=self._log,
+            )
+            if skipped:
+                self._log(f"Skipped {skipped} non-polygon result(s).")
+        else:
+            # Building the QgsVectorLayer has to happen on the main thread, so
+            # hand the records back to the dialog and keep them in memory.
+            self._log(f"Preparing {len(features)} feature(s) for a memory layer ...")
+            written, skipped = len(features), 0
 
         self.result = RunResult(
-            output_path=params.output_path,
+            output_path=params.output_path or None,
+            output_format=params.output_format,
+            features=[] if params.output_path else features,
             written=written,
             skipped=skipped,
             sites=len(view_pfis),

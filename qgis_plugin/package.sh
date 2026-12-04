@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Build the installable QGIS plugin zip.
 #
-#   ./package.sh            # writes dist/db_nvrmap_qgis.zip
+#   ./package.sh            # writes dist/NVOR-Mate-<version>.zip
 #
-# QGIS expects a zip with a single top level folder that contains
-# metadata.txt, which is exactly what this produces.
+# The top level folder stays db_nvrmap_qgis, because QGIS uses the folder name
+# as the plugin id (and changing it would lose the saved settings). The name
+# users see comes from metadata.txt.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAME="db_nvrmap_qgis"
 DIST="$HERE/dist"
 VERSION="$(sed -n 's/^version=//p' "$HERE/$NAME/metadata.txt")"
-ZIP="$DIST/$NAME-$VERSION.zip"
+ZIP="$DIST/NVOR-Mate-$VERSION.zip"
 
 mkdir -p "$DIST"
 rm -f "$ZIP"

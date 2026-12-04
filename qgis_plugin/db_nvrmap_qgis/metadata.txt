@@ -1,12 +1,12 @@
 [general]
-name=db-nvrmap
+name=NVOR-Mate
 qgisMinimumVersion=3.22
 qgisMaximumVersion=4.99
-description=Generate NVRMap and EnSym shapefiles from VicData PostGIS data
-version=1.2.3
+description=Generate NVRMap and EnSym output from VicData PostGIS data
+version=1.3.0
 author=Brendon Hillermann
 email=bhillermann@gmail.com
-about=Pick a polygon layer (or PFI values from a field) in QGIS and generate an NVRMap, EnSym 2017 or EnSym 2013 SBEU shapefile from your PostGIS database of Victorian parcel, EVC and bioregion data. The plugin does the same spatial work as the db-nvrmap command line tool and web interface, and writes the same fields. Database connection details, the EVC benchmark workbook and attribute defaults are set in the plugin settings.
+about=Pick a polygon layer (or PFI values from a field) in QGIS and generate NVRMap, EnSym 2017 or EnSym 2013 SBEU output from your PostGIS database of Victorian parcel, EVC and bioregion data. Results can stay in a memory layer or be saved as a shapefile. The plugin does the same spatial work as the db-nvrmap command line tool and web interface, and writes the same fields. Database connection details, the EVC benchmark workbook and attribute defaults are set in the plugin settings.
 tracker=https://github.com/bhillermann/db-ensym/issues
 repository=https://github.com/bhillermann/db-ensym
 hasProcessingProvider=no

@@ -95,11 +95,12 @@ class InputPolygon:
 
 @dataclass
 class RunParams:
-    """Everything the background task needs to generate a shapefile."""
+    """Everything the background task needs to generate output."""
 
     db: DbSettings
     evc_path: str
-    output_path: str
+    #: Empty means the result stays in a memory layer.
+    output_path: str = ""
     output_format: str = NVRMAP
     project: str = ""
     collector: str = ""
@@ -118,6 +119,9 @@ class RunResult:
     """Outcome of a run, used to report back to the dialog."""
 
     output_path: str | None = None
+    output_format: str = NVRMAP
+    #: ``(record, geometry WKB)`` pairs for a memory layer, when no file is written.
+    features: list = field(default_factory=list)
     written: int = 0
     skipped: int = 0
     sites: int = 0

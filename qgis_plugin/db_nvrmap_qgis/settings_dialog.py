@@ -47,7 +47,7 @@ class SettingsDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("db-nvrmap settings")
+        self.setWindowTitle("NVOR-Mate settings")
         self.setMinimumWidth(600)
         self._settings = config.load_settings()
         self._build_ui()
@@ -166,6 +166,11 @@ class SettingsDialog(QDialog):
         other_form.addRow("Default gain score", self.gainEdit)
         other_form.addRow("Default habitat score", self.habitatEdit)
 
+        self.saveToFileCheck = QCheckBox(
+            "Save each run to a shapefile by default (otherwise a memory layer)"
+        )
+        other_form.addRow("", self.saveToFileCheck)
+
         self.outputDirEdit = QLineEdit()
         output_browse = QPushButton("Browse...")
         output_browse.clicked.connect(self._browse_output_dir)
@@ -245,6 +250,7 @@ class SettingsDialog(QDialog):
         self.gainEdit.setText(str(settings.gain_score))
         self.habitatEdit.setText(str(settings.habitat_score))
         self.outputDirEdit.setText(settings.output_dir)
+        self.saveToFileCheck.setChecked(settings.save_to_file)
         self._on_mode_changed()
 
     # -- helpers ---------------------------------------------------------
@@ -322,6 +328,7 @@ class SettingsDialog(QDialog):
             project=self.projectEdit.text().strip(),
             collector=self.collectorEdit.text().strip(),
             output_dir=self.outputDirEdit.text().strip(),
+            save_to_file=self.saveToFileCheck.isChecked(),
         )
         values.db.host = self.hostEdit.text().strip()
         values.db.database = self.databaseEdit.text().strip()
@@ -381,7 +388,7 @@ class SettingsDialog(QDialog):
         try:
             values = self._collect()
         except ValueError as exc:
-            QMessageBox.warning(self, "db-nvrmap", str(exc))
+            QMessageBox.warning(self, "NVOR-Mate", str(exc))
             return
 
         try:
@@ -413,7 +420,7 @@ class SettingsDialog(QDialog):
         try:
             values = self._collect()
         except ValueError as exc:
-            QMessageBox.warning(self, "db-nvrmap", str(exc))
+            QMessageBox.warning(self, "NVOR-Mate", str(exc))
             return
 
         try:
@@ -450,7 +457,7 @@ class SettingsDialog(QDialog):
         try:
             values = self._collect()
         except ValueError as exc:
-            QMessageBox.warning(self, "db-nvrmap", str(exc))
+            QMessageBox.warning(self, "NVOR-Mate", str(exc))
             return
 
         password = self.passwordEdit.text()
@@ -459,7 +466,7 @@ class SettingsDialog(QDialog):
                 target = values.db.service or f"{values.db.host}/{values.db.database}"
                 try:
                     values.authcfg = config.store_password(
-                        f"db-nvrmap ({target})", values.db.username, password
+                        f"NVOR-Mate ({target})", values.db.username, password
                     )
                 except RuntimeError as exc:
                     QMessageBox.warning(self, "Password not stored", str(exc))
@@ -467,7 +474,7 @@ class SettingsDialog(QDialog):
             elif not values.authcfg:
                 QMessageBox.warning(
                     self,
-                    "db-nvrmap",
+                    "NVOR-Mate",
                     "Enter a password to store, or untick the box to be asked "
                     "for it each time.",
                 )

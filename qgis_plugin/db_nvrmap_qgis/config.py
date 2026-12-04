@@ -13,6 +13,8 @@ from qgis.core import QgsApplication, QgsAuthMethodConfig, QgsSettings
 
 from .models import COLUMN_ROLES, PFI_TABLES, DbSettings, TableNames, default_columns
 
+# Kept from the plugin's first release so existing settings survive the rename
+# to NVOR-Mate.
 GROUP = "db-nvrmap"
 PASSWORD_ENV_VAR = "NVRMAP_DB_PASSWORD"
 
@@ -36,6 +38,7 @@ class PluginSettings:
     habitat_score: float = DEFAULT_HABITAT_SCORE
     output_dir: str = ""
     add_to_map: bool = True
+    save_to_file: bool = False
     tables: TableNames = field(default_factory=TableNames)
     columns: dict = field(default_factory=default_columns)
 
@@ -92,6 +95,7 @@ def load_settings():
         ),
         output_dir=_text(settings, "output/dir", ""),
         add_to_map=_flag(settings, "output/add_to_map", True),
+        save_to_file=_flag(settings, "output/save_to_file", False),
         tables=tables,
         columns=columns,
     )
@@ -113,6 +117,7 @@ def save_settings(values):
     settings.setValue(_key("attributes/habitat_score"), float(values.habitat_score))
     settings.setValue(_key("output/dir"), values.output_dir)
     settings.setValue(_key("output/add_to_map"), bool(values.add_to_map))
+    settings.setValue(_key("output/save_to_file"), bool(values.save_to_file))
     for key in PFI_TABLES:
         settings.setValue(_key(f"tables/{key}"), getattr(values.tables, key))
     for key, _table, default, _label in COLUMN_ROLES:

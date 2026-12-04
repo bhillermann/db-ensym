@@ -246,8 +246,10 @@ pytest --cov=db_nvrmap
 ## QGIS Plugin
 
 `qgis_plugin/db_nvrmap_qgis/` is a self-contained PyQGIS plugin (installable
-zip built by `qgis_plugin/package.sh`). It is a deliberate re-implementation of
-the core logic rather than a wrapper around it, because QGIS's Python has no
+zip built by `qgis_plugin/package.sh`). The plugin is called **NVOR-Mate** in
+QGIS; the folder keeps its original `db_nvrmap_qgis` name because that is the
+plugin id and the settings group. It is a deliberate re-implementation of the
+core logic rather than a wrapper around it, because QGIS's Python has no
 geopandas, SQLAlchemy or openpyxl.
 
 Constraints when changing it:
@@ -271,6 +273,10 @@ Constraints when changing it:
   columns; `default_columns()` gives the CLI names.
 - `NvrmapDb.connect` takes a `DbSettings`; with a `service` set, libpq reads
   host/port/database/user from `pg_service.conf`.
+- Output is a memory layer by default. `RunParams.output_path` empty means the
+  task returns `(record, wkb)` pairs in `RunResult.features`, and the dialog
+  builds the `QgsVectorLayer` on the main thread with `build_memory_layer`.
+  Never create a `QgsVectorLayer` inside the background task.
 - QGIS 3 and QGIS 4 differ (`QgsGeometry.fromWkb` became an instance method,
   enums moved to `Qgis`, Qt 6 scoped its enums); version differences belong in
   `compat.py`.

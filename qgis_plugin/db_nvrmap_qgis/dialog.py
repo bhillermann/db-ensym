@@ -28,6 +28,7 @@ from . import config
 from .compat import password_echo_mode, standard_button
 from .models import MODE_GEOMETRY, MODE_PFI, RunParams
 from .qgis_io import (
+    build_memory_layer,
     default_output_path,
     load_shapefile_layer,
     pfi_values,
@@ -39,7 +40,7 @@ from .task import GenerateShapefileTask
 
 
 class NvrmapDialog(QDialog):
-    """Dialog that drives a single shapefile generation run."""
+    """Dialog that drives a single generation run."""
 
     def __init__(self, iface, parent=None):
         super().__init__(parent or (iface.mainWindow() if iface else None))
@@ -52,7 +53,7 @@ class NvrmapDialog(QDialog):
         # with the project, and a dialog that outlives them (or is garbage
         # collected alongside them) is a good way to crash Qt 6.
         self._selectionTimer = None
-        self.setWindowTitle("db-nvrmap")
+        self.setWindowTitle("NVOR-Mate")
         self.setMinimumWidth(560)
         self._build_ui()
         self.refresh_layers()
@@ -117,19 +118,26 @@ class NvrmapDialog(QDialog):
         self.gainEdit.setPlaceholderText("blank uses the default from Settings")
         output_form.addRow("Gain score", self.gainEdit)
 
+        self.saveToFileCheck = QCheckBox("Save to a shapefile")
+        self.saveToFileCheck.toggled.connect(self._on_output_mode_changed)
+        output_form.addRow("", self.saveToFileCheck)
+
         self.outputEdit = QLineEdit()
         self.outputEdit.textEdited.connect(self._on_output_edited)
-        browse = QPushButton("Browse...")
-        browse.clicked.connect(self._browse_output)
+        self.browseButton = QPushButton("Browse...")
+        self.browseButton.clicked.connect(self._browse_output)
         output_row = QHBoxLayout()
         output_row.addWidget(self.outputEdit, 1)
-        output_row.addWidget(browse)
+        output_row.addWidget(self.browseButton)
         output_form.addRow("Output file", output_row)
+        self.outputLabel = output_form.labelForField(output_row)
+        self._add_to_map_before_memory = True
 
         self.addToMapCheck = QCheckBox("Add the result to the map")
         self.addToMapCheck.setChecked(True)
         output_form.addRow("", self.addToMapCheck)
         layout.addWidget(output_box)
+        self._on_output_mode_changed()
 
         # Progress and log
         self.progressBar = QProgressBar()
@@ -196,6 +204,9 @@ class NvrmapDialog(QDialog):
         if not self.collectorEdit.text():
             self.collectorEdit.setText(settings.collector)
         self.addToMapCheck.setChecked(settings.add_to_map)
+        self._add_to_map_before_memory = settings.add_to_map
+        self.saveToFileCheck.setChecked(settings.save_to_file)
+        self._on_output_mode_changed()
         self._on_layer_changed()
 
     def refresh_selection(self):
@@ -262,6 +273,21 @@ class NvrmapDialog(QDialog):
 
     def _on_output_edited(self, *_):
         self._output_edited = True
+
+    def _on_output_mode_changed(self, *_):
+        """Enable the file fields only when the result is saved to disk."""
+        save = self.saveToFileCheck.isChecked()
+        for widget in (self.outputEdit, self.browseButton, self.outputLabel):
+            if widget is not None:
+                widget.setEnabled(save)
+        if save:
+            self.addToMapCheck.setEnabled(True)
+            self.addToMapCheck.setChecked(self._add_to_map_before_memory)
+            self._update_output_path()
+        else:
+            self._add_to_map_before_memory = self.addToMapCheck.isChecked()
+            self.addToMapCheck.setChecked(True)
+            self.addToMapCheck.setEnabled(False)
 
     def _update_output_path(self, *_):
         if self._output_edited:
@@ -355,6 +381,11 @@ class NvrmapDialog(QDialog):
             if not params.polygons:
                 raise ValueError("None of the selected features is a usable polygon.")
 
+        if not self.saveToFileCheck.isChecked():
+            # No file, no path validation; the result becomes a memory layer.
+            params.output_path = ""
+            return params
+
         output_path = self.outputEdit.text().strip()
         if not output_path:
             raise ValueError("Choose where to write the output shapefile.")
@@ -421,7 +452,7 @@ class NvrmapDialog(QDialog):
         try:
             params = self._collect_params()
         except ValueError as exc:
-            QMessageBox.warning(self, "db-nvrmap", str(exc))
+            QMessageBox.warning(self, "NVOR-Mate", str(exc))
             return
 
         password = self._resolve_password(params.db)
@@ -454,24 +485,54 @@ class NvrmapDialog(QDialog):
         if not success:
             if task.error:
                 self.append_log(f"Error: {task.error}")
-                QMessageBox.critical(self, "db-nvrmap", task.error)
+                QMessageBox.critical(self, "NVOR-Mate", task.error)
             return
 
         result = task.result
+        if result.output_path:
+            self.append_log(
+                f"Wrote {result.written} feature(s) for {result.sites} site(s) to "
+                f"{result.output_path}"
+            )
+            if self.addToMapCheck.isChecked():
+                try:
+                    layer = load_shapefile_layer(result.output_path)
+                except OSError as exc:
+                    QMessageBox.warning(self, "NVOR-Mate", str(exc))
+                else:
+                    QgsProject.instance().addMapLayer(layer)
+            if self.iface is not None:
+                self.iface.messageBar().pushSuccess(
+                    "NVOR-Mate", f"Wrote {os.path.basename(result.output_path)}"
+                )
+            return
+
+        label = FORMAT_LABELS.get(result.output_format, "result")
+        name = f"NVOR-Mate {label}"
+        try:
+            layer, written, skipped = build_memory_layer(
+                result.output_format,
+                result.features,
+                name=name,
+                log=self.append_log,
+            )
+        except (OSError, ValueError) as exc:
+            self.append_log(f"Error: {exc}")
+            QMessageBox.critical(self, "NVOR-Mate", str(exc))
+            return
+        result.features = []
+        result.written = written
+        result.skipped = skipped
+        QgsProject.instance().addMapLayer(layer)
         self.append_log(
-            f"Wrote {result.written} feature(s) for {result.sites} site(s) to "
-            f"{result.output_path}"
+            f"Added {written} feature(s) for {result.sites} site(s) to the "
+            f"memory layer {name!r}."
         )
-        if self.addToMapCheck.isChecked():
-            try:
-                layer = load_shapefile_layer(result.output_path)
-            except OSError as exc:
-                QMessageBox.warning(self, "db-nvrmap", str(exc))
-            else:
-                QgsProject.instance().addMapLayer(layer)
+        if skipped:
+            self.append_log(f"Skipped {skipped} non-polygon result(s).")
         if self.iface is not None:
             self.iface.messageBar().pushSuccess(
-                "db-nvrmap", f"Wrote {os.path.basename(result.output_path)}"
+                "NVOR-Mate", f"Added {name} to the map"
             )
 
     def closeEvent(self, event):

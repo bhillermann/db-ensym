@@ -1,11 +1,12 @@
-# db-nvrmap QGIS plugin
+# NVOR-Mate QGIS plugin
 
-Generate NVRMap, EnSym 2017 and EnSym 2013 SBEU shapefiles from QGIS, using the
+Generate NVRMap, EnSym 2017 and EnSym 2013 SBEU output from QGIS, using the
 same PostGIS database as the `db-nvrmap` command line tool and web interface.
 
 Pick a polygon layer (or read PFIs from a field), choose a format, and the
-plugin clips your polygons against the parcel, EVC and bioregion tables and
-writes the shapefile, then adds it to the map.
+plugin clips your polygons against the parcel, EVC and bioregion tables. By
+default the result is added to the map as a memory layer; tick **Save to a
+shapefile** to write it to disk instead.
 
 ## Requirements
 
@@ -29,13 +30,17 @@ reader.
 ## Install
 
 ```bash
-./package.sh          # writes dist/db_nvrmap_qgis-<version>.zip
+./package.sh          # writes dist/NVOR-Mate-<version>.zip
 ```
 
 Then in QGIS: **Plugins → Manage and Install Plugins → Install from ZIP**, pick
-the zip, and enable **db-nvrmap**. It appears under
-**Plugins → db-nvrmap → Generate NVRMap / EnSym shapefile...** and as a toolbar
+the zip, and enable **NVOR-Mate**. It appears under
+**Plugins → NVOR-Mate → Generate NVRMap / EnSym output...** and as a toolbar
 button.
+
+The plugin folder is still called `db_nvrmap_qgis` in the zip, because QGIS
+uses the folder name as the plugin id. Keeping it means existing settings carry
+over; only the name shown in QGIS changed.
 
 To install by hand, unzip into your QGIS profile's plugin folder:
 
@@ -46,7 +51,7 @@ To install by hand, unzip into your QGIS profile's plugin folder:
 
 ## Configure
 
-**Plugins → db-nvrmap → Settings...**
+**Plugins → NVOR-Mate → Settings...**
 
 | Setting | Notes |
 | --- | --- |
@@ -58,6 +63,7 @@ To install by hand, unzip into your QGIS profile's plugin folder:
 | EVC benchmark workbook | Path to the Excel file used for BCS lookups in EnSym 2017; ignored by NVRMap and EnSym 2013 |
 | Default project, collector | Prefill the main dialog (`prop_id` / `HH_PAI` and `cp` / `HH_CP`) |
 | Default gain score, habitat score | Used unless you override the gain score per run |
+| Save each run to a shapefile | Off by default, so results become memory layers. Tick it to prefill the output file fields |
 | Default output folder | Where the suggested output path starts |
 
 **Test connection** connects, looks every table and column up, and reports the
@@ -130,10 +136,12 @@ schemas.
    - **PFI values from a field** — the same as passing PFIs on the command
      line. Choose the field and whether the values are parcel view or property
      view PFIs.
-4. Choose the format (NVRMap, EnSym 2017, EnSym 2013 SBEU), optionally set the
-   project, collector and gain score, and pick the output file.
-5. **Run**. Progress and any warnings appear in the log box. The result is
+4. Choose the format (NVRMap, EnSym 2017, EnSym 2013 SBEU) and optionally set
+   the project, collector and gain score.
+5. Leave **Save to a shapefile** unticked to add the result to the map as a
+   memory layer. Tick it to choose an output file instead; the result is
    written to disk and, if ticked, added to the map.
+6. **Run**. Progress and any warnings appear in the log box.
 
 ## How it maps to the CLI
 
@@ -144,7 +152,7 @@ schemas.
 | `-p` | PFI type: property view |
 | `-e` / `-b` / default | Format: EnSym 2017 / EnSym 2013 SBEU / NVRMap |
 | `-g 0.35` | Gain score |
-| `-s output` | Output file |
+| `-s output` | Save to a shapefile, then the output file |
 | `config.json` | Settings dialog |
 
 Output fields, types, widths and precisions match the schemas in

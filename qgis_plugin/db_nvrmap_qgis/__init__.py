@@ -1,4 +1,4 @@
-"""db-nvrmap QGIS plugin.
+"""NVOR-Mate QGIS plugin.
 
 Kept import-light on purpose: QGIS calls ``classFactory`` and everything else
 is imported lazily so the pure Python modules can be tested without QGIS.

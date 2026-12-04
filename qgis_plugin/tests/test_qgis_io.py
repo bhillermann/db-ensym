@@ -7,6 +7,7 @@ pytest.importorskip("qgis.core")
 from db_nvrmap_qgis.compat import make_field  # noqa: E402
 from db_nvrmap_qgis.qgis_io import (  # noqa: E402
     build_fields,
+    build_memory_layer,
     default_output_path,
     load_shapefile_layer,
     pfi_values,
@@ -350,6 +351,48 @@ def test_string_fields_widen_to_fit_the_data(qgis_app, tmp_path):
     layer = load_shapefile_layer(path)
     assert layer.fields().field("HH_PAI").length() == 13
     assert next(layer.getFeatures())["HH_PAI"] == "Scenario Test"
+
+
+@pytest.mark.parametrize("output_format", [NVRMAP, ENSYM_2017, ENSYM_2013])
+def test_build_memory_layer_has_the_same_fields(qgis_app, output_format):
+    records = _records_for(output_format)
+    geometries = [wkb_of(box_wkt(0, 0, 100, 100)), wkb_of(box_wkt(200, 0, 300, 100))]
+
+    layer, written, skipped = build_memory_layer(
+        output_format, list(zip(records, geometries)), name="test result"
+    )
+
+    assert (written, skipped) == (2, 0)
+    assert layer.isValid()
+    assert layer.name() == "test result"
+    assert layer.crs().authid() == "EPSG:7899"
+    assert [field.name() for field in layer.fields()] == field_names(output_format)
+    assert layer.featureCount() == 2
+
+    first = next(layer.getFeatures())
+    assert first.geometry().area() == pytest.approx(10000)
+    for name in field_names(output_format):
+        expected = records[0][name]
+        actual = first[name]
+        if name == "HH_D":
+            assert actual.toString("yyyy-MM-dd") == expected.isoformat()
+        elif isinstance(expected, float):
+            assert actual == pytest.approx(expected, abs=1e-4)
+        else:
+            assert actual == expected, name
+
+
+def test_build_memory_layer_skips_non_polygons(qgis_app):
+    records = _records_for(NVRMAP)
+    geometries = [
+        wkb_of("LINESTRING(0 0, 10 10)"),
+        wkb_of(box_wkt(0, 0, 10, 10)),
+    ]
+    layer, written, skipped = build_memory_layer(
+        NVRMAP, list(zip(records, geometries))
+    )
+    assert (written, skipped) == (1, 1)
+    assert layer.featureCount() == 1
 
 
 def test_write_shapefile_reports_creation_errors(qgis_app, tmp_path):

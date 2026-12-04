@@ -17,7 +17,7 @@ def test_metadata_has_the_required_keys():
     metadata = read_metadata()
     for key in ("name", "qgisMinimumVersion", "description", "version", "author", "email"):
         assert metadata.get(key), f"metadata.txt is missing {key}"
-    assert metadata["name"] == "db-nvrmap"
+    assert metadata["name"] == "NVOR-Mate"
 
 
 def test_metadata_points_at_existing_files():

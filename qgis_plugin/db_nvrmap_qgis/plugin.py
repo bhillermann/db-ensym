@@ -8,9 +8,9 @@ from .compat import exec_dialog, qaction
 
 
 class DbNvrmapPlugin:
-    """Adds the db-nvrmap dialog to QGIS."""
+    """Adds the NVOR-Mate dialog to QGIS."""
 
-    MENU = "db-nvrmap"
+    MENU = "NVOR-Mate"
 
     def __init__(self, iface):
         self.iface = iface
@@ -24,7 +24,7 @@ class DbNvrmapPlugin:
         parent = self.iface.mainWindow()
         icon = QIcon(os.path.join(os.path.dirname(__file__), "icon.svg"))
 
-        self.action = QAction(icon, "Generate NVRMap / EnSym shapefile...", parent)
+        self.action = QAction(icon, "Generate NVRMap / EnSym output...", parent)
         self.action.triggered.connect(self.open_dialog)
         self.iface.addToolBarIcon(self.action)
         self.iface.addPluginToVectorMenu(self.MENU, self.action)
