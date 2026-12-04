@@ -58,21 +58,39 @@ def _shared_strings_xml(strings):
     )
 
 
-def write_workbook(path, header, rows, inline=False, omit_empty=False, extra_sheet=True):
+def write_workbook(
+    path,
+    header,
+    rows,
+    inline=False,
+    omit_empty=False,
+    title_rows=None,
+    cover_rows=None,
+):
     """Write a minimal but valid xlsx file.
 
     Args:
         path: file to write.
-        header: first row.
+        header: the heading row.
         rows: remaining rows.
         inline: use inline strings instead of the shared string table.
         omit_empty: leave ``None`` cells out entirely (sparse rows).
-        extra_sheet: add a second worksheet that must be ignored.
+        title_rows: rows to put above the heading row.
+        cover_rows: if given, put the heading on a second worksheet and use
+            these rows for the first worksheet.
     """
-    all_rows = [list(header)] + [list(row) for row in rows]
+    all_rows = [list(row) for row in (title_rows or [])]
+    all_rows += [list(header)] + [list(row) for row in rows]
     second_sheet_rows = [["ignore", "me"]]
+    if cover_rows is None:
+        first_sheet_rows, second_sheet_rows = all_rows, second_sheet_rows
+        sheet_names = ("Benchmark", "Notes")
+    else:
+        first_sheet_rows, second_sheet_rows = [list(row) for row in cover_rows], all_rows
+        sheet_names = ("Cover", "Benchmark")
+
     strings = []
-    for row in all_rows + second_sheet_rows:
+    for row in first_sheet_rows + second_sheet_rows:
         for value in row:
             if isinstance(value, str) and value not in strings:
                 strings.append(value)
@@ -92,8 +110,8 @@ def write_workbook(path, header, rows, inline=False, omit_empty=False, extra_she
     workbook = (
         '<?xml version="1.0" encoding="UTF-8"?>'
         f'<workbook xmlns="{MAIN_NS}" xmlns:r="{DOC_REL_NS}"><sheets>'
-        '<sheet name="Benchmark" sheetId="1" r:id="rId1"/>'
-        '<sheet name="Notes" sheetId="2" r:id="rId2"/>'
+        f'<sheet name="{sheet_names[0]}" sheetId="1" r:id="rId1"/>'
+        f'<sheet name="{sheet_names[1]}" sheetId="2" r:id="rId2"/>'
         "</sheets></workbook>"
     )
     workbook_rels = (
@@ -110,8 +128,6 @@ def write_workbook(path, header, rows, inline=False, omit_empty=False, extra_she
         f'<Relationship Id="rId1" Type="{DOC_REL_NS}/officeDocument" Target="xl/workbook.xml"/>'
         "</Relationships>"
     )
-    second_sheet = _sheet_xml(second_sheet_rows, shared_index, inline, omit_empty)
-
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("[Content_Types].xml", content_types)
         archive.writestr("_rels/.rels", root_rels)
@@ -119,8 +135,11 @@ def write_workbook(path, header, rows, inline=False, omit_empty=False, extra_she
         archive.writestr("xl/_rels/workbook.xml.rels", workbook_rels)
         archive.writestr(
             "xl/worksheets/sheet1.xml",
-            _sheet_xml(all_rows, shared_index, inline, omit_empty),
+            _sheet_xml(first_sheet_rows, shared_index, inline, omit_empty),
         )
-        archive.writestr("xl/worksheets/sheet2.xml", second_sheet)
+        archive.writestr(
+            "xl/worksheets/sheet2.xml",
+            _sheet_xml(second_sheet_rows, shared_index, inline, omit_empty),
+        )
         archive.writestr("xl/sharedStrings.xml", _shared_strings_xml(strings))
     return str(path)

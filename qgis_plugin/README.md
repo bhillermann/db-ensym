@@ -14,7 +14,10 @@ writes the shapefile, then adds it to the map.
   `nv1750_evc`, `bioregions`, and for PFI mode also `parcel_property`,
   `parcel_detail` and `property_detail`. Table and column names are
   configurable, so a database that uses different names is fine.
-- The EVC benchmark workbook (`EVC benchmark data - external use.xlsx`)
+- The EVC benchmark workbook (`EVC benchmark data - external use.xlsx`). The
+  BCS column is found by its heading (`BCS`, `BCS1`, `BCS2` or a conservation
+  status heading), so newer workbook layouts with fewer columns, a cover sheet
+  or title rows above the table also work.
 
 No extra Python packages are needed. The plugin uses only what QGIS ships with:
 PyQGIS, `psycopg2`, and the standard library. The workbook is read with

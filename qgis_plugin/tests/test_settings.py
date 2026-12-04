@@ -187,6 +187,17 @@ def dialog(qgis_app, fake_settings):
     dialog.close()
 
 
+def test_dialog_fits_on_the_screen_and_scrolls(dialog):
+    from qgis.PyQt.QtWidgets import QScrollArea
+
+    assert dialog.findChild(QScrollArea) is not None
+    screen = dialog.screen()
+    assert screen is not None
+    available = screen.availableGeometry()
+    assert dialog.width() <= available.width()
+    assert dialog.height() <= available.height()
+
+
 def test_dialog_saves_a_service_and_table_names(dialog, monkeypatch):
     saved = {}
     monkeypatch.setattr(config, "save_settings", lambda values: saved.update(vars(values)))

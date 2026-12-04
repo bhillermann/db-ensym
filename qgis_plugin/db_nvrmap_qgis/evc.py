@@ -9,8 +9,15 @@ built-in xlsx reader.
 The lookup deliberately mirrors ``db_nvrmap.core.process_ensym_rows``:
 
 * the ``BIOEVCCODE`` column is searched for the bioevc code as a substring,
-* the BCS value is taken from the sixth column (index 5), positionally,
+* the BCS value comes from the ``BCS``/``BCS1``/``BCS2`` (or similar) column
+  when the workbook has one, falling back to the sixth column (index 5) that
+  the CLI uses,
 * the first matching row wins.
+
+The header row does not have to be the first row, and the first worksheet is
+not assumed to hold the data: the reader picks the first sheet and row that
+contain a ``BIOEVCCODE`` heading. This tolerates workbooks with a cover sheet
+or title rows above the table.
 """
 
 import posixpath
@@ -21,6 +28,9 @@ from xml.etree import ElementTree
 BIOEVCCODE_COLUMN = "BIOEVCCODE"
 BCS_COLUMN_INDEX = 5
 DEFAULT_BCS = "LC"
+
+#: How far into a sheet to look for the header row.
+HEADER_SEARCH_ROWS = 20
 
 _SHEET_PATH_RE = re.compile(r"^xl/worksheets/sheet\d+\.xml$")
 
@@ -59,9 +69,10 @@ def _read_shared_strings(archive):
     return [_inline_string(item) for item in root if _local_name(item.tag) == "si"]
 
 
-def _first_sheet_path(archive):
-    """Find the archive path of the first worksheet."""
+def _sheet_paths(archive):
+    """Return the archive paths of the worksheets, in workbook order."""
     names = set(archive.namelist())
+    paths = []
     try:
         workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
         rels = ElementTree.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
@@ -82,16 +93,18 @@ def _first_sheet_path(archive):
                 if _local_name(key) == "id":
                     rel_id = value
             target = targets.get(rel_id)
-            if target:
-                if target.startswith("/"):
-                    return target.lstrip("/")
-                return posixpath.normpath(posixpath.join("xl", target))
-            break
+            if not target:
+                continue
+            if target.startswith("/"):
+                paths.append(target.lstrip("/"))
+            else:
+                paths.append(posixpath.normpath(posixpath.join("xl", target)))
 
-    for name in sorted(names):
-        if _SHEET_PATH_RE.match(name):
-            return name
-    raise ValueError("No worksheet found in the workbook")
+    if not paths:
+        paths = sorted(name for name in names if _SHEET_PATH_RE.match(name))
+    if not paths:
+        raise ValueError("No worksheet found in the workbook")
+    return paths
 
 
 def _cell_value(cell, shared_strings):
@@ -134,11 +147,43 @@ def _cell_value(cell, shared_strings):
     return int(number) if number.is_integer() else number
 
 
+def _normalise_heading(value):
+    """Ignore case, spaces and underscores when matching a heading."""
+    return re.sub(r"[\s_]+", "", str(value)).upper()
+
+
+def _has_bioevccode(header):
+    """Whether a header row contains the BIOEVCCODE heading."""
+    return any(
+        _normalise_heading(name) == BIOEVCCODE_COLUMN
+        for name in header
+        if name is not None
+    )
+
+
+def _header_index(rows):
+    """Find the header row, skipping cover text or title rows if there are any."""
+    for index, row in enumerate(rows[:HEADER_SEARCH_ROWS]):
+        if _has_bioevccode(row):
+            return index
+    return 0
+
+
+def _split_header(rows):
+    """Pad rows and split them into ``(header, data rows)``."""
+    if not rows:
+        return [], []
+    width = max(len(row) for row in rows)
+    padded = [list(row) + [None] * (width - len(row)) for row in rows]
+    index = _header_index(padded)
+    header = ["" if value is None else str(value) for value in padded[index]]
+    return header, padded[index + 1 :]
+
+
 def _parse_sheet(xml_bytes, shared_strings):
     """Parse worksheet XML into ``(header, rows)`` of positional values."""
     root = ElementTree.fromstring(xml_bytes)
     rows = []
-    width = 0
     for row_element in root.iter():
         if _local_name(row_element.tag) != "row":
             continue
@@ -152,49 +197,50 @@ def _parse_sheet(xml_bytes, shared_strings):
             while len(values) <= column:
                 values.append(None)
             values[column] = _cell_value(cell, shared_strings)
-        width = max(width, len(values))
         rows.append(values)
 
-    if not rows:
-        raise ValueError("The EVC benchmark workbook has no rows")
-
-    for row in rows:
-        if len(row) < width:
-            row.extend([None] * (width - len(row)))
-
-    header = ["" if value is None else str(value) for value in rows[0]]
-    return header, rows[1:]
+    return _split_header(rows)
 
 
 def _read_xlsx_minimal(path):
-    """Read the first worksheet of an xlsx file using only the stdlib."""
+    """Read the data worksheet of an xlsx file using only the stdlib."""
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         shared = (
             _read_shared_strings(archive) if "xl/sharedStrings.xml" in names else []
         )
-        sheet_path = _first_sheet_path(archive)
-        xml_bytes = archive.read(sheet_path)
-    return _parse_sheet(xml_bytes, shared)
+        fallback = None
+        for sheet_path in _sheet_paths(archive):
+            header, rows = _parse_sheet(archive.read(sheet_path), shared)
+            if _has_bioevccode(header):
+                return header, rows
+            if fallback is None and header:
+                fallback = (header, rows)
+    if fallback is not None:
+        return fallback
+    raise ValueError("The EVC benchmark workbook has no rows")
 
 
 def _read_with_openpyxl(path):
-    """Read the first worksheet of an xlsx file using openpyxl."""
+    """Read the data worksheet of an xlsx file using openpyxl."""
     import openpyxl
 
     workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    fallback = None
     try:
-        worksheet = workbook.worksheets[0]
-        rows = [list(row) for row in worksheet.iter_rows(values_only=True)]
+        for worksheet in workbook.worksheets:
+            rows = [list(row) for row in worksheet.iter_rows(values_only=True)]
+            header, data = _split_header(rows)
+            if _has_bioevccode(header):
+                return header, data
+            if fallback is None and header:
+                fallback = (header, data)
     finally:
         workbook.close()
 
-    if not rows:
-        raise ValueError("The EVC benchmark workbook has no rows")
-    width = max(len(row) for row in rows)
-    rows = [row + [None] * (width - len(row)) for row in rows]
-    header = ["" if value is None else str(value) for value in rows[0]]
-    return header, rows[1:]
+    if fallback is not None:
+        return fallback
+    raise ValueError("The EVC benchmark workbook has no rows")
 
 
 def read_sheet(path):
@@ -215,33 +261,64 @@ def read_sheet(path):
             ) from exc
 
 
+def _find_bcs_column(names):
+    """Return the index of the BCS column indicated by the headers, if any.
+
+    The workbook in use has ``BCS1`` (the short code the CLI reads) and
+    ``BCS2`` (the full description), so BCS1 wins over BCS2. Workbooks with
+    only a handful of columns can name it plainly ``BCS`` or ``STATUS``.
+    """
+    lowered = [_normalise_heading(name).lower() for name in names]
+    for wanted in ("bcs", "bcs1"):
+        if wanted in lowered:
+            return lowered.index(wanted)
+    for index, name in enumerate(lowered):
+        if "bcs" in name:
+            return index
+    for index, name in enumerate(lowered):
+        if "conservation" in name and "status" in name:
+            return index
+    for index, name in enumerate(lowered):
+        if "status" in name:
+            return index
+    return None
+
+
 class EvcBenchmark:
     """BCS lookup backed by the EVC benchmark workbook."""
 
     def __init__(self, header, rows):
-        if len(header) <= BCS_COLUMN_INDEX:
+        names = [str(name).strip() for name in header]
+        normalised = [_normalise_heading(name) for name in names]
+        if BIOEVCCODE_COLUMN not in normalised:
             raise ValueError(
-                "Unexpected EVC benchmark layout: expected at least "
-                f"{BCS_COLUMN_INDEX + 1} columns, found {len(header)}"
+                f"Column {BIOEVCCODE_COLUMN} not found in the EVC benchmark "
+                f"workbook (found: {', '.join(names) or 'no columns'})"
             )
-        names = [name.strip() for name in header]
-        if BIOEVCCODE_COLUMN in names:
-            self._code_index = names.index(BIOEVCCODE_COLUMN)
-        else:
-            lowered = [name.lower() for name in names]
-            if BIOEVCCODE_COLUMN.lower() not in lowered:
-                raise ValueError(
-                    f"Column {BIOEVCCODE_COLUMN} not found in the EVC benchmark "
-                    f"workbook (found: {', '.join(names)})"
-                )
-            self._code_index = lowered.index(BIOEVCCODE_COLUMN.lower())
+        self._code_index = normalised.index(BIOEVCCODE_COLUMN)
+
+        bcs_index = _find_bcs_column(names)
+        if bcs_index is None:
+            # Keep the CLI's positional fallback, but only when the sheet is
+            # wide enough to have a sixth column.
+            bcs_index = BCS_COLUMN_INDEX if len(names) > BCS_COLUMN_INDEX else None
+        if bcs_index is None:
+            raise ValueError(
+                "Could not find a BCS column in the EVC benchmark workbook "
+                f"(found: {', '.join(names)}). Name it BCS, BCS1 or "
+                "Conservation Status, or add the sixth column the CLI expects."
+            )
+        self._bcs_index = bcs_index
         self._rows = rows
 
     @classmethod
     def from_xlsx(cls, path):
         """Load the benchmark workbook at ``path``."""
         header, rows = read_sheet(path)
-        return cls(header, rows)
+        try:
+            return cls(header, rows)
+        except ValueError as exc:
+            raise ValueError(f"{exc} (workbook: {path})") from None
 
     def bcs(self, bioevc):
         """Return the BCS value for a bioregion/EVC code."""
@@ -252,6 +329,6 @@ class EvcBenchmark:
         for row in self._rows:
             code = row[self._code_index] if self._code_index < len(row) else None
             if isinstance(code, str) and bioevc in code:
-                value = row[BCS_COLUMN_INDEX] if BCS_COLUMN_INDEX < len(row) else None
+                value = row[self._bcs_index] if self._bcs_index < len(row) else None
                 return normalise_bcs(value)
         return DEFAULT_BCS

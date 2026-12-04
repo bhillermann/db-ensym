@@ -51,6 +51,30 @@ def test_ignores_the_second_worksheet(tmp_path):
     assert header[0] == "EVC"
 
 
+def test_skips_a_cover_sheet(tmp_path):
+    path = write_workbook(
+        tmp_path / "cover.xlsx",
+        EVC_HEADER,
+        EVC_ROWS,
+        cover_rows=[["EVC benchmark"], ["external use"]],
+    )
+    header, rows = _read_xlsx_minimal(path)
+    assert header == EVC_HEADER
+    assert len(rows) == len(EVC_ROWS)
+
+
+def test_finds_a_header_below_title_rows(tmp_path):
+    path = write_workbook(
+        tmp_path / "titles.xlsx",
+        EVC_HEADER,
+        EVC_ROWS,
+        title_rows=[["EVC benchmark data"], ["Department of ..."]],
+    )
+    header, rows = _read_xlsx_minimal(path)
+    assert header == EVC_HEADER
+    assert len(rows) == len(EVC_ROWS)
+
+
 def test_bcs_lookup(workbook):
     benchmark = EvcBenchmark.from_xlsx(workbook)
     assert benchmark.bcs("GipP0011") == "E"
@@ -101,9 +125,31 @@ def test_missing_biogevccode_column(tmp_path):
         EvcBenchmark.from_xlsx(path)
 
 
-def test_too_few_columns(tmp_path):
-    path = write_workbook(tmp_path / "narrow.xlsx", ["BIOEVCCODE", "BCS"], [])
-    with pytest.raises(ValueError, match="at least 6 columns"):
+def test_bcs_column_found_by_name_in_a_narrow_workbook(tmp_path):
+    """A four column workbook is fine when the BCS column says so."""
+    header = ["BIOEVCCODE", "BIOREGION", "EVCNAME", "BCS"]
+    rows = [["GipP0011", "Gippsland Plain", "EVC 11", "Endangered"]]
+    benchmark = EvcBenchmark.from_xlsx(
+        write_workbook(tmp_path / "narrow.xlsx", header, rows)
+    )
+    assert benchmark.bcs("GipP0011") == "E"
+
+
+def test_bcs1_is_preferred_over_bcs2(tmp_path):
+    """The real workbook has both a short code and a description."""
+    header = ["BIOEVCCODE", "A", "B", "C", "D", "BCS1", "BCS2"]
+    rows = [["GipP0011", "", "", "", "", "En", "Endangered"]]
+    benchmark = EvcBenchmark.from_xlsx(
+        write_workbook(tmp_path / "bcs1.xlsx", header, rows)
+    )
+    assert benchmark.bcs("GipP0011") == "E"
+
+
+def test_no_bcs_column_in_a_narrow_workbook(tmp_path):
+    path = write_workbook(
+        tmp_path / "narrow.xlsx", ["BIOEVCCODE", "EVC", "EVCNAME"], []
+    )
+    with pytest.raises(ValueError, match="Could not find a BCS column"):
         EvcBenchmark.from_xlsx(path)
 
 

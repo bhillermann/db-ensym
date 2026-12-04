@@ -3,6 +3,7 @@
 import os
 
 from qgis.PyQt.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -16,7 +17,9 @@ from qgis.PyQt.QtWidgets import (
     QMessageBox,
     QPushButton,
     QRadioButton,
+    QScrollArea,
     QVBoxLayout,
+    QWidget,
 )
 
 from . import config
@@ -49,10 +52,18 @@ class SettingsDialog(QDialog):
         self._settings = config.load_settings()
         self._build_ui()
         self._load()
+        self._fit_to_screen()
 
     # -- construction ----------------------------------------------------
     def _build_ui(self):
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+
+        # The names section grows with the database, so keep the whole form in
+        # a scroll area and leave the buttons where they can always be seen.
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        layout = QVBoxLayout(content)
 
         # Connection
         connection_box = QGroupBox("Database connection")
@@ -172,6 +183,9 @@ class SettingsDialog(QDialog):
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+
         buttons = QHBoxLayout()
         test = QPushButton("Test connection")
         test.clicked.connect(self.test_connection)
@@ -184,7 +198,18 @@ class SettingsDialog(QDialog):
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
         buttons.addWidget(cancel)
-        layout.addLayout(buttons)
+        outer.addLayout(buttons)
+
+    def _fit_to_screen(self):
+        """Start at a size that fits the screen, however long the form is."""
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is None:
+            self.resize(640, 720)
+            return
+        available = screen.availableGeometry()
+        width = max(520, min(680, available.width() - 80))
+        height = max(400, min(820, available.height() - 120))
+        self.resize(width, height)
 
     def _load(self):
         settings = self._settings

@@ -254,6 +254,10 @@ Constraints when changing it:
 
 - Only PyQGIS, `psycopg2` and the standard library. No geopandas, no pandas, no
   openpyxl (the EVC workbook has a built-in xlsx reader fallback in `evc.py`).
+  The reader finds the `BIOEVCCODE` heading on the first sheet that has one
+  (skipping cover sheets and title rows) and finds the BCS column by heading
+  (`BCS`/`BCS1`/`BCS2`/conservation status), falling back to the CLI's sixth
+  column only when the heading is absent.
 - `attributes.py`, `db.py`, `evc.py`, `schemas.py` and `models.py` must stay
   free of `qgis` imports so they can be tested outside QGIS.
 - Output fields must match the schemas in `db_nvrmap/core.py`; the parity tests
