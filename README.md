@@ -105,6 +105,26 @@ When running with `--host 0.0.0.0`, the web interface will be accessible from ot
 
 For production deployments, consider placing the Flask app behind a reverse proxy (nginx, Apache) with proper authentication.
 
+## QGIS Plugin
+
+There is a QGIS plugin that does the same job without leaving QGIS: pick a
+polygon layer (or read PFIs from a field), choose a format, and it writes the
+shapefile and adds it to the map.
+
+It lives in [`qgis_plugin/`](qgis_plugin/README.md) and is a self-contained
+PyQGIS plugin: it talks to PostGIS with `psycopg2` and writes shapefiles with
+the QGIS API, so it needs no extra Python packages inside QGIS. Output fields
+match the CLI and web interface, and the plugin's test suite compares the two
+implementations field by field.
+
+```bash
+cd qgis_plugin && ./package.sh    # writes dist/db_nvrmap_qgis-<version>.zip
+```
+
+Install it with **Plugins → Manage and Install Plugins → Install from ZIP**.
+See [`qgis_plugin/README.md`](qgis_plugin/README.md) for settings, usage and
+the differences from the CLI.
+
 ## Configuration File
 
 The application requires a JSON configuration file located at `$NVRMAP_CONFIG/config.json`.

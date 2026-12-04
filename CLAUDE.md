@@ -243,6 +243,42 @@ pytest tests/test_shapefile_input.py -v
 pytest --cov=db_nvrmap
 ```
 
+## QGIS Plugin
+
+`qgis_plugin/db_nvrmap_qgis/` is a self-contained PyQGIS plugin (installable
+zip built by `qgis_plugin/package.sh`). It is a deliberate re-implementation of
+the core logic rather than a wrapper around it, because QGIS's Python has no
+geopandas, SQLAlchemy or openpyxl.
+
+Constraints when changing it:
+
+- Only PyQGIS, `psycopg2` and the standard library. No geopandas, no pandas, no
+  openpyxl (the EVC workbook has a built-in xlsx reader fallback in `evc.py`).
+- `attributes.py`, `db.py`, `evc.py`, `schemas.py` and `models.py` must stay
+  free of `qgis` imports so they can be tested outside QGIS.
+- Output fields must match the schemas in `db_nvrmap/core.py`; the parity tests
+  in `qgis_plugin/tests/test_parity.py` compare the plugin with `core` field by
+  field and will fail if they drift.
+- QGIS 3 and QGIS 4 differ (`QgsGeometry.fromWkb` became an instance method,
+  enums moved to `Qgis`); version differences belong in `compat.py`.
+
+Plugin tests:
+
+```bash
+# Sample PostGIS database (needs postgis on PATH)
+qgis_plugin/tests/setup_test_db.sh start
+export NVRMAP_TEST_HOST=/tmp/nvrmap-test-db/socket NVRMAP_TEST_PORT=5432 \
+       NVRMAP_TEST_DB=gisdb_test NVRMAP_TEST_USER=postgres
+
+nix develop -c pytest qgis_plugin/tests -q          # includes CLI parity
+QT_QPA_PLATFORM=offscreen pytest qgis_plugin/tests -q   # inside QGIS's Python
+
+qgis_plugin/tests/setup_test_db.sh stop
+```
+
+Database tests and QGIS tests skip themselves when PostGIS or PyQGIS are
+missing, so the pure Python tests always run.
+
 ## Important Notes
 
 - The `Geometry` import from geoalchemy2 is required for SQLAlchemy to recognize PostGIS geometry types during table reflection

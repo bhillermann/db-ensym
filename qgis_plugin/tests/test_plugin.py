@@ -1,0 +1,397 @@
+"""End-to-end tests for the background task, the dialog and the plugin wiring."""
+
+import os
+
+import pytest
+
+pytest.importorskip("qgis.core")
+
+from db_nvrmap_qgis import config  # noqa: E402
+from db_nvrmap_qgis.compat import make_field  # noqa: E402
+from db_nvrmap_qgis.models import (  # noqa: E402
+    MODE_GEOMETRY,
+    MODE_PFI,
+    DbSettings,
+    InputPolygon,
+    RunParams,
+)
+from db_nvrmap_qgis.qgis_io import load_shapefile_layer, selected_polygons  # noqa: E402
+from db_nvrmap_qgis.schemas import ENSYM_2017, NVRMAP  # noqa: E402
+from db_nvrmap_qgis.task import GenerateShapefileTask  # noqa: E402
+from qgis.core import (  # noqa: E402
+    QgsFeature,
+    QgsGeometry,
+    QgsProject,
+    QgsVectorLayer,
+)
+from qgis.PyQt.QtCore import QObject, pyqtSignal  # noqa: E402
+from qgis.PyQt.QtWidgets import QWidget  # noqa: E402
+
+
+def box_wkt(minx, miny, maxx, maxy):
+    return (
+        f"POLYGON(({minx} {miny}, {maxx} {miny}, {maxx} {maxy}, "
+        f"{minx} {maxy}, {minx} {miny}))"
+    )
+
+
+def memory_layer(name="input", fields=(), features=()):
+    layer = QgsVectorLayer("Polygon?crs=EPSG:7899", name, "memory")
+    provider = layer.dataProvider()
+    provider.addAttributes([make_field(fname, kind) for fname, kind in fields])
+    layer.updateFields()
+    built = []
+    for wkt, attributes in features:
+        feature = QgsFeature(layer.fields())
+        feature.setGeometry(QgsGeometry.fromWkt(wkt))
+        feature.setAttributes(list(attributes))
+        built.append(feature)
+    provider.addFeatures(built)
+    layer.updateExtents()
+    QgsProject.instance().addMapLayer(layer)
+    return layer
+
+
+class StubMessageBar:
+    def __init__(self):
+        self.messages = []
+
+    def pushSuccess(self, *args):
+        self.messages.append(args)
+
+
+class StubIface(QObject):
+    """Just enough of ``qgis.utils.iface`` for the plugin and dialog."""
+
+    selectionChanged = pyqtSignal(object, object, bool)
+
+    def __init__(self):
+        super().__init__()
+        self._window = QWidget()
+        self._bar = StubMessageBar()
+        self._active_layer = None
+        self.toolbar = []
+        self.menu = []
+
+    def mainWindow(self):
+        return self._window
+
+    def activeLayer(self):
+        return self._active_layer
+
+    def messageBar(self):
+        return self._bar
+
+    def addToolBarIcon(self, action):
+        self.toolbar.append(action)
+
+    def removeToolBarIcon(self, action):
+        self.toolbar.remove(action)
+
+    def addPluginToVectorMenu(self, menu, action):
+        self.menu.append((menu, action))
+
+    def removePluginVectorMenu(self, menu, action):
+        self.menu.remove((menu, action))
+
+
+@pytest.fixture
+def settings(db_settings, evc_workbook, tmp_path, monkeypatch):
+    """Plugin settings pointed at the sample database and workbook."""
+    values = config.PluginSettings(
+        db=DbSettings(
+            host=db_settings["host"],
+            port=db_settings["port"],
+            database=db_settings["database"],
+            username=db_settings["user"],
+            password=db_settings["password"],
+        ),
+        evc_path=evc_workbook,
+        project="Scenario Test",
+        collector="VegLink",
+        gain_score=0.22,
+        habitat_score=0.4,
+        output_dir=str(tmp_path),
+        add_to_map=False,
+    )
+    monkeypatch.setattr(config, "load_settings", lambda: values)
+    return values
+
+
+def run_task(params):
+    task = GenerateShapefileTask(params)
+    messages = []
+    task.logMessage.connect(messages.append)
+    finished = task.run()
+    return task, finished, messages
+
+
+def base_params(settings, tmp_path, name="out.shp", output_format=NVRMAP):
+    return RunParams(
+        db=settings.db,
+        evc_path=settings.evc_path,
+        output_path=str(tmp_path / name),
+        output_format=output_format,
+        project=settings.project,
+        collector=settings.collector,
+        gain_score=settings.gain_score,
+        habitat_score=settings.habitat_score,
+    )
+
+
+# -- the task -------------------------------------------------------------
+def test_task_from_selected_polygons(qgis_app, settings, tmp_path):
+    layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])
+    layer.selectAll()
+    params = base_params(settings, tmp_path)
+    params.mode = MODE_GEOMETRY
+    params.polygons = selected_polygons(layer)
+
+    task, finished, messages = run_task(params)
+    assert finished is True, task.error
+    assert task.result.written == 3
+    assert task.result.sites == 1
+    assert any("EVC/bioregion polygon(s)" in message for message in messages)
+
+    output = load_shapefile_layer(params.output_path)
+    features = sorted(output.getFeatures(), key=lambda feature: feature["zone_id"])
+    assert [feature["zone_id"] for feature in features] == ["A", "B", "C"]
+    assert [feature["veg_codes"] for feature in features] == [
+        "GipP0011",
+        "VVP_0011",
+        "VVP_0022",
+    ]
+    assert {feature["site_id"] for feature in features} == {1}
+    assert {feature["prop_id"] for feature in features} == {"Scenario Test"}
+    assert output.crs().authid() == "EPSG:7899"
+
+
+def test_task_from_pfis(qgis_app, settings, tmp_path):
+    params = base_params(settings, tmp_path, "pfi.shp")
+    params.mode = MODE_PFI
+    params.pfis = ["1"]
+
+    task, finished, _ = run_task(params)
+    assert finished is True, task.error
+    assert task.result.written == 3
+    output = load_shapefile_layer(params.output_path)
+    assert output.featureCount() == 3
+
+
+def test_task_from_property_view_pfis(qgis_app, settings, tmp_path):
+    params = base_params(settings, tmp_path, "property.shp")
+    params.mode = MODE_PFI
+    params.pfis = ["500"]
+    params.property_view = True
+
+    task, finished, _ = run_task(params)
+    assert finished is True, task.error
+    assert task.result.written == 3
+
+
+def test_task_ensym_2017_output(qgis_app, settings, tmp_path):
+    layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])
+    layer.selectAll()
+    params = base_params(settings, tmp_path, "ensym.shp", ENSYM_2017)
+    params.mode = MODE_GEOMETRY
+    params.polygons = selected_polygons(layer)
+
+    task, finished, _ = run_task(params)
+    assert finished is True, task.error
+
+    output = load_shapefile_layer(params.output_path)
+    features = sorted(output.getFeatures(), key=lambda feature: feature["HH_ZI"])
+    assert [feature["HH_ZI"] for feature in features] == ["A", "B", "C"]
+    assert [feature["BCS"] for feature in features] == ["E", "V", "LC"]
+    assert [feature["HH_EVC"] for feature in features] == [
+        "GipP0011",
+        "VVP_0011",
+        "VVP_0022",
+    ]
+    assert features[0]["HH_A"] == pytest.approx(4.5872, abs=1e-4)
+    assert features[0]["HH_D"].toString("yyyy-MM-dd") == _today()
+
+
+def _today():
+    from datetime import date
+
+    return date.today().isoformat()
+
+
+def test_task_two_polygons_become_two_sites(qgis_app, settings, tmp_path):
+    layer = memory_layer(
+        features=[
+            (box_wkt(0, 0, 400, 200), []),
+            (box_wkt(400, 0, 600, 200), []),
+        ]
+    )
+    layer.selectAll()
+    params = base_params(settings, tmp_path, "two_sites.shp")
+    params.mode = MODE_GEOMETRY
+    params.polygons = selected_polygons(layer)
+
+    task, finished, _ = run_task(params)
+    assert finished is True, task.error
+    assert task.result.sites == 2
+
+    output = load_shapefile_layer(params.output_path)
+    site_ids = sorted({feature["site_id"] for feature in output.getFeatures()})
+    assert site_ids == [1, 2]
+
+
+def test_task_reports_polygons_outside_any_parcel(qgis_app, settings, tmp_path):
+    params = base_params(settings, tmp_path, "nowhere.shp")
+    params.mode = MODE_GEOMETRY
+    params.polygons = [
+        InputPolygon(
+            feature_id=1,
+            part=1,
+            wkb=bytes(QgsGeometry.fromWkt(box_wkt(10000, 10000, 10100, 10100)).asWkb()),
+            label="feature 1",
+        )
+    ]
+
+    task, finished, messages = run_task(params)
+    assert finished is False
+    assert "No cadastral parcels" in task.error
+    assert any("No cadastral parcels intersect" in message for message in messages)
+    assert not os.path.exists(params.output_path)
+
+
+def test_task_reports_a_bad_connection(qgis_app, settings, tmp_path):
+    params = base_params(settings, tmp_path, "bad.shp")
+    params.db = DbSettings(
+        host="127.0.0.1", port=1, database="nope", username="nobody", password=""
+    )
+    params.mode = MODE_PFI
+    params.pfis = ["1"]
+
+    task, finished, _ = run_task(params)
+    assert finished is False
+    assert "Could not connect" in task.error
+
+
+# -- the dialog -----------------------------------------------------------
+def test_dialog_collects_geometry_input(qgis_app, settings, tmp_path):
+    from db_nvrmap_qgis.dialog import NvrmapDialog
+
+    iface = StubIface()
+    layer = memory_layer(
+        name="sites",
+        features=[
+            (box_wkt(0, 0, 400, 200), []),
+            (box_wkt(400, 0, 600, 200), []),
+        ],
+    )
+    layer.selectAll()
+    iface._active_layer = layer
+
+    dialog = NvrmapDialog(iface)
+    assert dialog.current_layer() is layer
+    assert "2 selected" in dialog.selectionLabel.text()
+
+    dialog.outputEdit.setText(str(tmp_path / "result"))
+    params = dialog._collect_params()
+    assert params.mode == MODE_GEOMETRY
+    assert len(params.polygons) == 2
+    assert params.output_path == str(tmp_path / "result.shp")
+    assert params.output_format == NVRMAP
+    assert params.project == "Scenario Test"
+    assert params.gain_score == 0.22
+    dialog.close()
+
+
+def test_dialog_collects_pfi_input(qgis_app, settings, tmp_path):
+    from db_nvrmap_qgis.dialog import NvrmapDialog
+
+    iface = StubIface()
+    layer = memory_layer(
+        name="parcels",
+        fields=[("pfi", "int")],
+        features=[
+            (box_wkt(0, 0, 400, 200), [378176]),
+            (box_wkt(400, 0, 600, 200), [87654321]),
+        ],
+    )
+    layer.selectAll()
+    iface._active_layer = layer
+
+    dialog = NvrmapDialog(iface)
+    dialog.pfiRadio.setChecked(True)
+    dialog.pfiFieldCombo.setCurrentText("pfi")
+    dialog.propertyRadio.setChecked(True)
+    dialog.gainEdit.setText("0.35")
+    dialog.outputEdit.setText(str(tmp_path / "pfi_out.shp"))
+
+    params = dialog._collect_params()
+    assert params.mode == MODE_PFI
+    assert params.pfis == ["378176", "87654321"]
+    assert params.property_view is True
+    assert params.gain_score == 0.35
+    dialog.close()
+
+
+def test_dialog_requires_a_selection(qgis_app, settings):
+    from db_nvrmap_qgis.dialog import NvrmapDialog
+
+    iface = StubIface()
+    layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])
+    iface._active_layer = layer
+
+    dialog = NvrmapDialog(iface)
+    assert "Nothing selected" in dialog.selectionLabel.text()
+    with pytest.raises(ValueError, match="Select the polygon features"):
+        dialog._collect_params()
+    dialog.close()
+
+
+def test_dialog_requires_settings(qgis_app, monkeypatch):
+    from db_nvrmap_qgis.dialog import NvrmapDialog
+
+    monkeypatch.setattr(config, "load_settings", lambda: config.PluginSettings())
+    iface = StubIface()
+    layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])
+    layer.selectAll()
+    iface._active_layer = layer
+
+    dialog = NvrmapDialog(iface)
+    with pytest.raises(ValueError, match="EVC benchmark"):
+        dialog._collect_params()
+    dialog.close()
+
+
+def test_dialog_rejects_a_bad_gain_score(qgis_app, settings, tmp_path):
+    from db_nvrmap_qgis.dialog import NvrmapDialog
+
+    iface = StubIface()
+    layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])
+    layer.selectAll()
+    iface._active_layer = layer
+
+    dialog = NvrmapDialog(iface)
+    dialog.gainEdit.setText("high")
+    dialog.outputEdit.setText(str(tmp_path / "out.shp"))
+    with pytest.raises(ValueError, match="gain score must be a number"):
+        dialog._collect_params()
+    dialog.close()
+
+
+# -- the plugin -----------------------------------------------------------
+def test_plugin_wiring(qgis_app):
+    from db_nvrmap_qgis import classFactory
+
+    iface = StubIface()
+    plugin = classFactory(iface)
+    plugin.initGui()
+    assert len(iface.toolbar) == 1
+    assert len(iface.menu) == 2
+
+    plugin.open_dialog()
+    assert plugin.dialog is not None
+
+    iface.selectionChanged.emit(None, None, False)  # must not raise
+
+    plugin.unload()
+    assert iface.toolbar == []
+    assert iface.menu == []
+    assert plugin.dialog is None
