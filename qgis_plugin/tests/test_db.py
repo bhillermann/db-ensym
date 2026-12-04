@@ -3,6 +3,8 @@
 These need the sample database from ``setup_test_db.sh``.
 """
 
+from dataclasses import replace
+
 import pytest
 from db_nvrmap_qgis.db import DatabaseError, NvrmapDb
 from db_nvrmap_qgis.models import (
@@ -10,8 +12,8 @@ from db_nvrmap_qgis.models import (
     PFI_TABLES,
     DbSettings,
     TableNames,
-    default_columns,
 )
+from fixture_names import FIXTURE_COLUMNS, FIXTURE_TABLES
 
 #: The same data under other table names, with the usual column names.
 ALT_NAMES = TableNames(
@@ -87,7 +89,7 @@ def test_resolve_tables_quotes_the_real_names(tables):
 
 
 def test_resolve_tables_for_geometry_mode(db):
-    tables = db.resolve_tables(TableNames(), GEOMETRY_TABLES)
+    tables = db.resolve_tables(FIXTURE_TABLES, GEOMETRY_TABLES)
     assert set(tables) == set(GEOMETRY_TABLES)
 
 
@@ -97,7 +99,9 @@ def test_resolve_tables_accepts_a_dict(db):
 
 
 def test_resolve_tables_reports_missing_tables(db):
-    names = TableNames(parcel_view="not_a_table", bioregions="also_missing")
+    names = replace(
+        FIXTURE_TABLES, parcel_view="not_a_table", bioregions="also_missing"
+    )
     with pytest.raises(DatabaseError) as excinfo:
         db.resolve_tables(names)
     message = str(excinfo.value)
@@ -132,7 +136,7 @@ def test_table_columns_lists_the_real_columns(db, tables):
 
 
 def test_resolve_columns_uses_the_defaults(db, tables):
-    columns = db.resolve_columns(tables, default_columns())
+    columns = db.resolve_columns(tables, FIXTURE_COLUMNS)
     code = columns["bioregions.bioregcode"]
     assert code.configured == "bioregcode"
     assert code.table == "bioregions"
@@ -142,8 +146,8 @@ def test_resolve_columns_uses_the_defaults(db, tables):
 
 
 def test_resolve_columns_only_covers_resolved_tables(db):
-    tables = db.resolve_tables(TableNames(), GEOMETRY_TABLES)
-    columns = db.resolve_columns(tables, default_columns())
+    tables = db.resolve_tables(FIXTURE_TABLES, GEOMETRY_TABLES)
+    columns = db.resolve_columns(tables, FIXTURE_COLUMNS)
     assert set(columns) == {
         "parcel_view.pfi",
         "parcel_view.geom",
@@ -155,7 +159,7 @@ def test_resolve_columns_only_covers_resolved_tables(db):
 
 
 def test_resolve_columns_reports_what_the_table_has(db, tables):
-    columns = {**default_columns(), "bioregions.bioregcode": "nope"}
+    columns = {**FIXTURE_COLUMNS, "bioregions.bioregcode": "nope"}
     with pytest.raises(DatabaseError) as excinfo:
         db.resolve_columns(tables, columns)
     message = str(excinfo.value)
@@ -165,13 +169,13 @@ def test_resolve_columns_reports_what_the_table_has(db, tables):
 
 
 def test_resolve_columns_reports_unset_names(db, tables):
-    columns = {**default_columns(), "nv1750_evc.evc": "  "}
+    columns = {**FIXTURE_COLUMNS, "nv1750_evc.evc": "  "}
     with pytest.raises(DatabaseError, match="nv1750_evc.evc \\(no name set\\)"):
         db.resolve_columns(tables, columns)
 
 
 def test_resolve_columns_accepts_quoted_names(db, tables):
-    columns = {**default_columns(), "bioregions.bioregcode": '"bioregcode"'}
+    columns = {**FIXTURE_COLUMNS, "bioregions.bioregcode": '"bioregcode"'}
     resolved = db.resolve_columns(tables, columns)
     assert resolved["bioregions.bioregcode"].name == "bioregcode"
 
@@ -184,7 +188,7 @@ def test_resolve_columns_matches_regardless_of_case(db):
     )
     tables = db.resolve_tables(names, GEOMETRY_TABLES)
     columns = {
-        **default_columns(),
+        **FIXTURE_COLUMNS,
         "bioregions.bioregcode": "bioregcode",  # the real column is BioRegCode
         "parcel_view.pfi": "parcel_pfi",
         "parcel_view.geom": "geometry",
@@ -197,7 +201,7 @@ def test_resolve_columns_matches_regardless_of_case(db):
 
 
 def test_resolve_schema_resolves_everything(db):
-    schema = db.resolve_schema(TableNames(), default_columns())
+    schema = db.resolve_schema(FIXTURE_TABLES, FIXTURE_COLUMNS)
     assert schema.table("parcel_view") == '"public"."parcel_view"'
     assert schema.column("bioregions.bioregcode") == '"bioregcode"'
 
@@ -321,7 +325,7 @@ def test_numeric_pfi_columns_get_integer_parameters(db, schema, monkeypatch):
 
 # -- configurable names --------------------------------------------------
 def test_queries_work_against_renamed_tables(db, schema):
-    alt = db.resolve_schema(ALT_NAMES, default_columns())
+    alt = db.resolve_schema(ALT_NAMES, FIXTURE_COLUMNS)
 
     assert summary(db.fetch_for_pfis([1], alt)) == summary(
         db.fetch_for_pfis([1], schema)
@@ -339,7 +343,7 @@ def test_queries_work_against_a_quoted_case_sensitive_table(db, schema):
         nv1750_evc="v2.evc",
         bioregions="v2.bioregion",
     )
-    alt = db.resolve_schema(names, default_columns(), GEOMETRY_TABLES)
+    alt = db.resolve_schema(names, FIXTURE_COLUMNS, GEOMETRY_TABLES)
     assert summary(db.fetch_for_pfis([1], alt)) == summary(
         db.fetch_for_pfis([1], schema)
     )
@@ -373,7 +377,7 @@ def test_service_connection(service_file):
     """A service name is enough; libpq reads the rest from the file."""
     db = NvrmapDb.connect(DbSettings(service="nvrmap-test"))
     try:
-        schema = db.resolve_schema(TableNames(), default_columns())
+        schema = db.resolve_schema(FIXTURE_TABLES, FIXTURE_COLUMNS)
         assert schema.tables["parcel_view"].name == "parcel_view"
         assert db.fetch_for_pfis([1], schema)
     finally:
@@ -388,7 +392,13 @@ def test_unknown_service_fails(service_file):
 def test_connect_failure_is_wrapped():
     with pytest.raises(DatabaseError, match="Could not connect"):
         NvrmapDb.connect(
-            DbSettings(host="127.0.0.1", port=1, database="nope", username="nobody"),
+            DbSettings(
+                host="127.0.0.1",
+                port=1,
+                database="nope",
+                username="nobody",
+                service="",
+            ),
             password="",
             connect_timeout=1,
         )

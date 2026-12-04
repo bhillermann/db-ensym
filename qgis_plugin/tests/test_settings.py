@@ -72,11 +72,13 @@ def fake_settings(monkeypatch):
 # -- the settings store --------------------------------------------------
 def test_defaults_when_nothing_is_saved(fake_settings):
     values = config.load_settings()
-    assert values.db.host == "localhost"
+    assert values.db.host == ""
     assert values.db.port == 5432
-    assert values.db.service == ""
+    assert values.db.service == "vicmap_vegetationlink"
     assert values.tables == TableNames()
+    assert values.tables.parcel_view == "vicmap.vmprop_parcel_view"
     assert values.columns == default_columns()
+    assert values.columns["bioregions.bioregcode"] == "bioregion_code"
     assert values.add_to_map is True
     assert values.save_to_file is False
 
@@ -118,9 +120,9 @@ def test_settings_round_trip(fake_settings):
     assert loaded.tables.parcel_view == "gis.parcels"
     assert loaded.tables.bioregions == "gis.bioregion"
     # Untouched names keep their defaults.
-    assert loaded.tables.nv1750_evc == "nv1750_evc"
+    assert loaded.tables.nv1750_evc == TableNames().nv1750_evc
     assert loaded.columns["bioregions.bioregcode"] == "region_code"
-    assert loaded.columns["nv1750_evc.evc"] == "evc"
+    assert loaded.columns["nv1750_evc.evc"] == default_columns()["nv1750_evc.evc"]
 
 
 def test_service_is_saved(fake_settings):
@@ -216,7 +218,7 @@ def test_dialog_saves_a_service_and_table_names(dialog, monkeypatch):
     dialog.save()
     assert saved["db"].service == "vegdb"
     assert saved["tables"].parcel_view == "gis.parcels"
-    assert saved["tables"].bioregions == "bioregions"
+    assert saved["tables"].bioregions == TableNames().bioregions
     assert saved["columns"]["bioregions.bioregcode"] == "region_code"
     assert saved["columns"]["parcel_view.pfi"] == "pfi"
 
@@ -251,8 +253,11 @@ def test_dialog_resets_names(dialog):
     dialog.tableEdits["parcel_view"].setText("gis.parcels")
     dialog.columnEdits["bioregions.bioregcode"].setCurrentText("region_code")
     dialog._reset_names()
-    assert dialog.tableEdits["parcel_view"].text() == "parcel_view"
-    assert dialog.columnEdits["bioregions.bioregcode"].currentText() == "bioregcode"
+    assert dialog.tableEdits["parcel_view"].text() == TableNames().parcel_view
+    assert (
+        dialog.columnEdits["bioregions.bioregcode"].currentText()
+        == default_columns()["bioregions.bioregcode"]
+    )
 
 
 def test_dialog_copies_a_qgis_connection(dialog, fake_settings):

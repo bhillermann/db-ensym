@@ -20,14 +20,18 @@ PFI_TABLES = GEOMETRY_TABLES + (
 #: The columns the plugin reads: (key, table role, default name, label).
 #: Only the columns that affect the output are listed; ``x_evcname`` and the
 #: bioregion name are not used, so they are not required.
+#:
+#: The default names are the VicMap Vegetation Link ones. Change them here to
+#: ship a different deployment's names as the built-in defaults; the settings
+#: dialog still lets each user override them.
 COLUMN_ROLES = (
     ("parcel_view.pfi", "parcel_view", "pfi", "Parcel PFI"),
     ("parcel_view.geom", "parcel_view", "geom", "Parcel geometry"),
     ("nv1750_evc.evc", "nv1750_evc", "evc", "EVC code"),
     ("nv1750_evc.geom", "nv1750_evc", "geom", "EVC geometry"),
-    ("bioregions.bioregcode", "bioregions", "bioregcode", "Bioregion code"),
+    ("bioregions.bioregcode", "bioregions", "bioregion_code", "Bioregion code"),
     ("bioregions.geom", "bioregions", "geom", "Bioregion geometry"),
-    ("parcel_property.pr_pfi", "parcel_property", "pr_pfi", "Property PFI"),
+    ("parcel_property.pr_pfi", "parcel_property", "property_pfi", "Property PFI"),
     ("parcel_property.parcel_pfi", "parcel_property", "parcel_pfi", "Parcel PFI"),
     ("parcel_detail.pfi", "parcel_detail", "pfi", "Parcel PFI"),
     ("parcel_detail.view_pfi", "parcel_detail", "view_pfi", "Parcel view PFI"),
@@ -37,7 +41,7 @@ COLUMN_ROLES = (
 
 
 def default_columns() -> dict[str, str]:
-    """The column names the CLI expects, keyed by role."""
+    """The built-in column names, keyed by role."""
     return {key: default for key, _table, default, _label in COLUMN_ROLES}
 
 
@@ -49,12 +53,14 @@ class DbSettings:
     that entry in ``pg_service.conf`` and the other fields are ignored.
     """
 
-    host: str = "localhost"
+    host: str = ""
     port: int = 5432
-    database: str = "gisdb"
+    database: str = ""
     username: str = ""
     password: str = ""
-    service: str = ""
+    #: VicMap Vegetation Link service; host/database are only used when this
+    #: is blank.
+    service: str = "vicmap_vegetationlink"
 
 
 @dataclass
@@ -66,12 +72,12 @@ class TableNames:
     to be the ones the CLI uses.
     """
 
-    parcel_view: str = "parcel_view"
-    nv1750_evc: str = "nv1750_evc"
-    bioregions: str = "bioregions"
-    parcel_property: str = "parcel_property"
-    parcel_detail: str = "parcel_detail"
-    property_detail: str = "property_detail"
+    parcel_view: str = "vicmap.vmprop_parcel_view"
+    nv1750_evc: str = "vicmap.florafauna1_nv1750_evcbcs"
+    bioregions: str = "vicmap.florafauna1_vbioreg100"
+    parcel_property: str = "vicmap.vmprop_parcel_property"
+    parcel_detail: str = "vicmap.vmprop_parcel"
+    property_detail: str = "vicmap.vmprop_property"
 
     def as_dict(self) -> dict[str, str]:
         """Return every role, keyed by role name."""
