@@ -1,22 +1,37 @@
-"""Settings dialog: database connection, EVC workbook, attribute defaults."""
+"""Settings dialog: database connection, table names, EVC workbook, defaults."""
 
 import os
 
 from qgis.PyQt.QtWidgets import (
+    QButtonGroup,
     QCheckBox,
+    QComboBox,
     QDialog,
     QFileDialog,
     QFormLayout,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QRadioButton,
     QVBoxLayout,
 )
 
 from . import config
-from .db import PFI_TABLES, NvrmapDb
+from .compat import combo_no_insert_policy, password_echo_mode
+from .db import DatabaseError, NvrmapDb
+from .models import PFI_TABLES, TableNames
+
+TABLE_LABELS = {
+    "parcel_view": "Parcel view",
+    "nv1750_evc": "EVC (1750)",
+    "bioregions": "Bioregions",
+    "parcel_property": "Parcel to property",
+    "parcel_detail": "Parcel detail",
+    "property_detail": "Property detail",
+}
 
 
 class SettingsDialog(QDialog):
@@ -25,31 +40,86 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("db-nvrmap settings")
-        self.setMinimumWidth(520)
+        self.setMinimumWidth(560)
         self._settings = config.load_settings()
         self._build_ui()
         self._load()
 
+    # -- construction ----------------------------------------------------
     def _build_ui(self):
         layout = QVBoxLayout(self)
-        form = QFormLayout()
+
+        # Connection
+        connection_box = QGroupBox("Database connection")
+        connection_form = QFormLayout(connection_box)
+
+        self.manualRadio = QRadioButton("Host, port, database and user")
+        self.serviceRadio = QRadioButton("Service from pg_service.conf")
+        self.modeGroup = QButtonGroup(self)
+        self.modeGroup.addButton(self.manualRadio)
+        self.modeGroup.addButton(self.serviceRadio)
+        self.manualRadio.toggled.connect(self._on_mode_changed)
+        connection_form.addRow(self.manualRadio)
 
         self.hostEdit = QLineEdit()
         self.portEdit = QLineEdit()
         self.databaseEdit = QLineEdit()
         self.userEdit = QLineEdit()
-        form.addRow("Host", self.hostEdit)
-        form.addRow("Port", self.portEdit)
-        form.addRow("Database", self.databaseEdit)
-        form.addRow("User", self.userEdit)
+        connection_form.addRow("Host", self.hostEdit)
+        connection_form.addRow("Port", self.portEdit)
+        connection_form.addRow("Database", self.databaseEdit)
+        connection_form.addRow("User", self.userEdit)
+
+        connection_form.addRow(self.serviceRadio)
+        self.serviceCombo = QComboBox()
+        self.serviceCombo.setEditable(True)
+        self.serviceCombo.setInsertPolicy(combo_no_insert_policy())
+        refresh = QPushButton("Refresh")
+        refresh.clicked.connect(self._refresh_services)
+        service_row = QHBoxLayout()
+        service_row.addWidget(self.serviceCombo, 1)
+        service_row.addWidget(refresh)
+        connection_form.addRow("Service", service_row)
+
+        self.qgisConnectionCombo = QComboBox()
+        copy_button = QPushButton("Copy")
+        copy_button.clicked.connect(self._copy_from_qgis_connection)
+        copy_row = QHBoxLayout()
+        copy_row.addWidget(self.qgisConnectionCombo, 1)
+        copy_row.addWidget(copy_button)
+        connection_form.addRow("Copy a QGIS connection", copy_row)
 
         self.passwordEdit = QLineEdit()
-        self.passwordEdit.setEchoMode(QLineEdit.Password)
+        self.passwordEdit.setEchoMode(password_echo_mode())
         self.passwordEdit.setPlaceholderText("leave blank to keep the stored password")
-        self.savePasswordCheck = QCheckBox("Store the password in the QGIS auth manager")
-        self.savePasswordCheck.setChecked(bool(self._settings.authcfg))
-        form.addRow("Password", self.passwordEdit)
-        form.addRow("", self.savePasswordCheck)
+        self.savePasswordCheck = QCheckBox("Use a password from the QGIS auth manager")
+        connection_form.addRow("Password", self.passwordEdit)
+        connection_form.addRow("", self.savePasswordCheck)
+        self.authInfoLabel = QLabel("")
+        self.authInfoLabel.setWordWrap(True)
+        connection_form.addRow("", self.authInfoLabel)
+        layout.addWidget(connection_box)
+
+        # Table names
+        tables_box = QGroupBox("Table names")
+        tables_form = QFormLayout(tables_box)
+        self.tableEdits = {}
+        for key in PFI_TABLES:
+            edit = QLineEdit()
+            edit.setToolTip(
+                "Schema qualified names are fine, e.g. gis.parcel_view. Quote the "
+                'name to match a case sensitive table, e.g. gis."ParcelView".'
+            )
+            self.tableEdits[key] = edit
+            tables_form.addRow(TABLE_LABELS.get(key, key), edit)
+        reset = QPushButton("Reset to defaults")
+        reset.clicked.connect(self._reset_table_names)
+        tables_form.addRow("", reset)
+        layout.addWidget(tables_box)
+
+        # Everything else
+        other_box = QGroupBox("Other settings")
+        other_form = QFormLayout(other_box)
 
         self.evcPathEdit = QLineEdit()
         evc_browse = QPushButton("Browse...")
@@ -57,16 +127,16 @@ class SettingsDialog(QDialog):
         evc_row = QHBoxLayout()
         evc_row.addWidget(self.evcPathEdit, 1)
         evc_row.addWidget(evc_browse)
-        form.addRow("EVC benchmark workbook", evc_row)
+        other_form.addRow("EVC benchmark workbook", evc_row)
 
         self.projectEdit = QLineEdit()
         self.collectorEdit = QLineEdit()
         self.gainEdit = QLineEdit()
         self.habitatEdit = QLineEdit()
-        form.addRow("Default project", self.projectEdit)
-        form.addRow("Default collector", self.collectorEdit)
-        form.addRow("Default gain score", self.gainEdit)
-        form.addRow("Default habitat score", self.habitatEdit)
+        other_form.addRow("Default project", self.projectEdit)
+        other_form.addRow("Default collector", self.collectorEdit)
+        other_form.addRow("Default gain score", self.gainEdit)
+        other_form.addRow("Default habitat score", self.habitatEdit)
 
         self.outputDirEdit = QLineEdit()
         output_browse = QPushButton("Browse...")
@@ -74,13 +144,13 @@ class SettingsDialog(QDialog):
         output_row = QHBoxLayout()
         output_row.addWidget(self.outputDirEdit, 1)
         output_row.addWidget(output_browse)
-        form.addRow("Default output folder", output_row)
-        layout.addLayout(form)
+        other_form.addRow("Default output folder", output_row)
+        layout.addWidget(other_box)
 
         hint = QLabel(
-            "The password can also come from the "
-            f"{config.PASSWORD_ENV_VAR} environment variable. If neither is set, "
-            "you are asked for it when a run starts."
+            "With a service, host, port, database and user come from "
+            "pg_service.conf. A password can also come from pgpass, "
+            f"{config.PASSWORD_ENV_VAR}, or be typed in when a run starts."
         )
         hint.setWordWrap(True)
         layout.addWidget(hint)
@@ -105,12 +175,79 @@ class SettingsDialog(QDialog):
         self.portEdit.setText(str(settings.db.port))
         self.databaseEdit.setText(settings.db.database)
         self.userEdit.setText(settings.db.username)
+        if settings.db.service:
+            self.serviceRadio.setChecked(True)
+        else:
+            self.manualRadio.setChecked(True)
+
+        self._refresh_services()
+        if settings.db.service:
+            self.serviceCombo.setCurrentText(settings.db.service)
+
+        self.qgisConnectionCombo.clear()
+        connections = config.qgis_postgres_connections()
+        self.qgisConnectionCombo.addItems(connections)
+        if not connections:
+            self.qgisConnectionCombo.setPlaceholderText("no connections saved in QGIS")
+            self.qgisConnectionCombo.setEnabled(False)
+
+        self.savePasswordCheck.setChecked(bool(settings.authcfg))
+        self._update_auth_info()
+        for key, edit in self.tableEdits.items():
+            edit.setText(getattr(settings.tables, key))
         self.evcPathEdit.setText(settings.evc_path)
         self.projectEdit.setText(settings.project)
         self.collectorEdit.setText(settings.collector)
         self.gainEdit.setText(str(settings.gain_score))
         self.habitatEdit.setText(str(settings.habitat_score))
         self.outputDirEdit.setText(settings.output_dir)
+        self._on_mode_changed()
+
+    # -- helpers ---------------------------------------------------------
+    def _on_mode_changed(self, *_):
+        use_service = self.serviceRadio.isChecked()
+        for widget in (self.hostEdit, self.portEdit, self.databaseEdit, self.userEdit):
+            widget.setEnabled(not use_service)
+        self.serviceCombo.setEnabled(use_service)
+
+    def _refresh_services(self):
+        current = self.serviceCombo.currentText()
+        self.serviceCombo.clear()
+        self.serviceCombo.addItems(config.service_names())
+        if current:
+            self.serviceCombo.setCurrentText(current)
+
+    def _copy_from_qgis_connection(self):
+        name = self.qgisConnectionCombo.currentText()
+        if not name:
+            return
+        connection = config.qgis_connection(name)
+        if connection["service"]:
+            self.serviceRadio.setChecked(True)
+            self.serviceCombo.setCurrentText(connection["service"])
+        else:
+            self.manualRadio.setChecked(True)
+            self.hostEdit.setText(connection["host"] or "localhost")
+            self.portEdit.setText(connection["port"] or "5432")
+            self.databaseEdit.setText(connection["database"])
+            self.userEdit.setText(connection["username"])
+        if connection["authcfg"]:
+            # Reuse the password QGIS already has for that connection.
+            self._settings.authcfg = connection["authcfg"]
+            self.savePasswordCheck.setChecked(True)
+        self._update_auth_info()
+
+    def _update_auth_info(self):
+        authcfg = self._settings.authcfg
+        if authcfg:
+            self.authInfoLabel.setText(f"Using the password stored in QGIS ({authcfg}).")
+        else:
+            self.authInfoLabel.setText("No stored password.")
+
+    def _reset_table_names(self):
+        defaults = TableNames()
+        for key, edit in self.tableEdits.items():
+            edit.setText(getattr(defaults, key))
 
     def _browse_evc(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -143,11 +280,26 @@ class SettingsDialog(QDialog):
         values.db.host = self.hostEdit.text().strip()
         values.db.database = self.databaseEdit.text().strip()
         values.db.username = self.userEdit.text().strip()
-
         try:
             values.db.port = int(self.portEdit.text().strip() or 5432)
         except ValueError:
             raise ValueError("The port must be a whole number.") from None
+
+        if self.serviceRadio.isChecked():
+            values.db.service = self.serviceCombo.currentText().strip()
+            if not values.db.service:
+                raise ValueError("Choose or type a service name.")
+        else:
+            values.db.service = ""
+            if not values.db.host or not values.db.database:
+                raise ValueError("Enter a host and a database name.")
+
+        for key, edit in self.tableEdits.items():
+            name = edit.text().strip()
+            if not name:
+                raise ValueError(f"Enter a table name for {TABLE_LABELS.get(key, key)}.")
+            setattr(values.tables, key, name)
+
         for text, label, attribute in (
             (self.gainEdit.text(), "gain score", "gain_score"),
             (self.habitatEdit.text(), "habitat score", "habitat_score"),
@@ -159,8 +311,9 @@ class SettingsDialog(QDialog):
         return values
 
     def _password_for_test(self, values):
-        return self.passwordEdit.text() or config.resolve_password(values.authcfg)
+        return self.passwordEdit.text() or config.resolve_password(values.authcfg) or ""
 
+    # -- actions ---------------------------------------------------------
     def test_connection(self):
         """Try the connection details on the form and report the result."""
         try:
@@ -168,43 +321,25 @@ class SettingsDialog(QDialog):
         except ValueError as exc:
             QMessageBox.warning(self, "db-nvrmap", str(exc))
             return
-        password = self._password_for_test(values)
-        if not password:
-            QMessageBox.warning(
-                self, "db-nvrmap", "Enter a password to test the connection."
-            )
-            return
 
         try:
-            db = NvrmapDb.connect(
-                values.db.host,
-                values.db.port,
-                values.db.database,
-                values.db.username,
-                password,
-            )
+            db = NvrmapDb.connect(values.db, password=self._password_for_test(values))
         except Exception as exc:  # noqa: BLE001 - shown to the user
             QMessageBox.critical(self, "Connection failed", str(exc))
             return
 
         try:
-            missing = db.missing_tables(PFI_TABLES)
+            tables = db.resolve_tables(values.tables)
+        except DatabaseError as exc:
+            QMessageBox.warning(self, "Connected, but tables are missing", str(exc))
+            return
         finally:
             db.close()
 
-        if missing:
-            QMessageBox.warning(
-                self,
-                "Connected, but tables are missing",
-                "The connection works, but these tables are not visible:\n\n"
-                + "\n".join(missing),
-            )
-        else:
-            QMessageBox.information(
-                self,
-                "Connection OK",
-                "Connected, and every required table is present.",
-            )
+        found = "\n".join(f"{key}: {table}" for key, table in tables.items())
+        QMessageBox.information(
+            self, "Connection OK", "Connected, and every table was found:\n\n" + found
+        )
 
     def save(self):
         """Validate, store the password if asked, and save the settings."""
@@ -217,13 +352,10 @@ class SettingsDialog(QDialog):
         password = self.passwordEdit.text()
         if self.savePasswordCheck.isChecked():
             if password:
-                label = (
-                    f"db-nvrmap ({values.db.username}@{values.db.host}"
-                    f"/{values.db.database})"
-                )
+                target = values.db.service or f"{values.db.host}/{values.db.database}"
                 try:
                     values.authcfg = config.store_password(
-                        label, values.db.username, password
+                        f"db-nvrmap ({target})", values.db.username, password
                     )
                 except RuntimeError as exc:
                     QMessageBox.warning(self, "Password not stored", str(exc))
@@ -237,7 +369,8 @@ class SettingsDialog(QDialog):
                 )
                 return
         else:
-            config.remove_password(values.authcfg)
+            # Stop using a stored password. The QGIS entry itself is left alone,
+            # because it may belong to one of the user's own connections.
             values.authcfg = ""
 
         config.save_settings(values)

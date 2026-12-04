@@ -7,13 +7,14 @@ import pytest
 pytest.importorskip("qgis.core")
 
 from db_nvrmap_qgis import config  # noqa: E402
-from db_nvrmap_qgis.compat import make_field  # noqa: E402
+from db_nvrmap_qgis.compat import make_field, standard_button  # noqa: E402
 from db_nvrmap_qgis.models import (  # noqa: E402
     MODE_GEOMETRY,
     MODE_PFI,
     DbSettings,
     InputPolygon,
     RunParams,
+    TableNames,
 )
 from db_nvrmap_qgis.qgis_io import load_shapefile_layer, selected_polygons  # noqa: E402
 from db_nvrmap_qgis.schemas import ENSYM_2017, NVRMAP  # noqa: E402
@@ -290,6 +291,49 @@ def test_task_reports_a_bad_connection(qgis_app, settings, tmp_path):
     assert "Could not connect" in task.error
 
 
+def test_task_with_a_service_connection(qgis_app, settings, service_file, tmp_path):
+    """A service name is enough; the task never needs host or user."""
+    params = base_params(settings, tmp_path, "service.shp")
+    params.db = DbSettings(service="nvrmap-test")
+    params.mode = MODE_PFI
+    params.pfis = ["1"]
+
+    task, finished, messages = run_task(params)
+    assert finished is True, task.error
+    assert task.result.written == 3
+    assert any("service nvrmap-test" in message for message in messages)
+
+
+def test_task_with_custom_table_names(qgis_app, settings, tmp_path):
+    params = base_params(settings, tmp_path, "alt.shp")
+    params.mode = MODE_PFI
+    params.pfis = ["1"]
+    params.table_names = TableNames(
+        parcel_view="v2.parcels",
+        nv1750_evc="v2.evc",
+        bioregions="v2.bioregion",
+        parcel_property="v2.parcel_property_link",
+        parcel_detail="v2.parcel_detail_v2",
+        property_detail="v2.property_detail_v2",
+    )
+
+    task, finished, messages = run_task(params)
+    assert finished is True, task.error
+    assert task.result.written == 3
+    assert any("v2.parcels" in message for message in messages)
+
+
+def test_task_reports_a_missing_table(qgis_app, settings, tmp_path):
+    params = base_params(settings, tmp_path, "missing.shp")
+    params.mode = MODE_PFI
+    params.pfis = ["1"]
+    params.table_names = TableNames(parcel_view="not_a_table")
+
+    task, finished, _ = run_task(params)
+    assert finished is False
+    assert "parcel_view (not_a_table)" in task.error
+
+
 # -- the dialog -----------------------------------------------------------
 # Every dialog is shown straight after it is built, as the plugin does. On
 # Qt 6 a dialog that is constructed but never shown can crash during
@@ -400,6 +444,36 @@ def test_dialog_rejects_a_bad_gain_score(qgis_app, settings, tmp_path):
     dialog.outputEdit.setText(str(tmp_path / "out.shp"))
     with pytest.raises(ValueError, match="gain score must be a number"):
         dialog._collect_params()
+    dialog.close()
+
+
+def test_dialog_asks_before_overwriting(qgis_app, settings, tmp_path, monkeypatch):
+    from db_nvrmap_qgis.dialog import NvrmapDialog
+    from qgis.PyQt.QtWidgets import QMessageBox
+
+    iface = StubIface()
+    layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])
+    layer.selectAll()
+    iface._active_layer = layer
+
+    existing = tmp_path / "out.shp"
+    existing.write_text("", encoding="utf-8")
+
+    dialog = NvrmapDialog(iface)
+    dialog.show()
+    dialog.outputEdit.setText(str(existing))
+
+    monkeypatch.setattr(
+        QMessageBox, "question", staticmethod(lambda *a, **k: standard_button("No"))
+    )
+    with pytest.raises(ValueError, match="already exists"):
+        dialog._collect_params()
+
+    monkeypatch.setattr(
+        QMessageBox, "question", staticmethod(lambda *a, **k: standard_button("Yes"))
+    )
+    params = dialog._collect_params()
+    assert params.output_path == str(existing)
     dialog.close()
 
 

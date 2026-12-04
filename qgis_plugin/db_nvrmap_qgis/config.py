@@ -2,7 +2,8 @@
 
 The database password is never written to QGIS's plain settings. It is either
 kept in the QGIS authentication manager (encrypted), supplied through the
-``NVRMAP_DB_PASSWORD`` environment variable, or typed in when a run starts.
+``NVRMAP_DB_PASSWORD`` environment variable or ``pgpass``, or typed in when a
+run starts.
 """
 
 import os
@@ -10,10 +11,13 @@ from dataclasses import dataclass, field
 
 from qgis.core import QgsApplication, QgsAuthMethodConfig, QgsSettings
 
-from .models import DbSettings
+from .models import PFI_TABLES, DbSettings, TableNames
 
 GROUP = "db-nvrmap"
 PASSWORD_ENV_VAR = "NVRMAP_DB_PASSWORD"
+
+#: Where QGIS keeps its saved PostGIS connections.
+QGIS_PG_CONNECTIONS_GROUP = "PostgreSQL/connections"
 
 DEFAULT_GAIN_SCORE = 0.22
 DEFAULT_HABITAT_SCORE = 0.4
@@ -32,6 +36,7 @@ class PluginSettings:
     habitat_score: float = DEFAULT_HABITAT_SCORE
     output_dir: str = ""
     add_to_map: bool = True
+    tables: TableNames = field(default_factory=TableNames)
 
 
 def _key(name):
@@ -65,6 +70,10 @@ def load_settings():
         port=int(_number(settings, "db/port", 5432)),
         database=_text(settings, "db/name", "gisdb"),
         username=_text(settings, "db/user", ""),
+        service=_text(settings, "db/service", ""),
+    )
+    tables = TableNames(
+        **{key: _text(settings, f"tables/{key}", key) for key in PFI_TABLES}
     )
     return PluginSettings(
         db=db,
@@ -78,6 +87,7 @@ def load_settings():
         ),
         output_dir=_text(settings, "output/dir", ""),
         add_to_map=_flag(settings, "output/add_to_map", True),
+        tables=tables,
     )
 
 
@@ -88,6 +98,7 @@ def save_settings(values):
     settings.setValue(_key("db/port"), int(values.db.port))
     settings.setValue(_key("db/name"), values.db.database)
     settings.setValue(_key("db/user"), values.db.username)
+    settings.setValue(_key("db/service"), values.db.service)
     settings.setValue(_key("db/authcfg"), values.authcfg)
     settings.setValue(_key("evc/path"), values.evc_path)
     settings.setValue(_key("attributes/project"), values.project)
@@ -96,9 +107,77 @@ def save_settings(values):
     settings.setValue(_key("attributes/habitat_score"), float(values.habitat_score))
     settings.setValue(_key("output/dir"), values.output_dir)
     settings.setValue(_key("output/add_to_map"), bool(values.add_to_map))
+    for key in PFI_TABLES:
+        settings.setValue(_key(f"tables/{key}"), getattr(values.tables, key))
     settings.sync()
 
 
+# -- PostgreSQL service file ---------------------------------------------
+def service_file_paths():
+    """The ``pg_service.conf`` locations libpq looks at, in order."""
+    paths = []
+    from_env = os.environ.get("PGSERVICEFILE")
+    if from_env:
+        paths.append(from_env)
+    if os.name == "nt":
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            paths.append(os.path.join(appdata, "postgresql", ".pg_service.conf"))
+    else:
+        paths.append(os.path.join(os.path.expanduser("~"), ".pg_service.conf"))
+        paths.append("/etc/postgresql-common/pg_service.conf")
+    return paths
+
+
+def service_names():
+    """Names of the services defined in the ``pg_service.conf`` files."""
+    names = []
+    for path in service_file_paths():
+        try:
+            with open(path, encoding="utf-8") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if line.startswith("[") and line.endswith("]"):
+                        name = line[1:-1].strip()
+                        if name and name not in names:
+                            names.append(name)
+        except OSError:
+            continue
+    return names
+
+
+# -- QGIS's own PostGIS connections ---------------------------------------
+def qgis_postgres_connections():
+    """Names of the PostGIS connections saved in QGIS."""
+    settings = QgsSettings()
+    settings.beginGroup(QGIS_PG_CONNECTIONS_GROUP)
+    try:
+        return sorted(settings.childGroups())
+    finally:
+        settings.endGroup()
+
+
+def qgis_connection(name):
+    """Return the stored parameters of a QGIS PostGIS connection.
+
+    Keys are ``host``, ``port``, ``database``, ``username``, ``service`` and
+    ``authcfg``; missing values come back as empty strings.
+    """
+    settings = QgsSettings()
+    settings.beginGroup(f"{QGIS_PG_CONNECTIONS_GROUP}/{name}")
+    try:
+        stored = {key: settings.value(key) for key in settings.childKeys()}
+    finally:
+        settings.endGroup()
+
+    connection = {}
+    for key in ("host", "port", "database", "username", "service", "authcfg"):
+        value = stored.get(key)
+        connection[key] = "" if value is None else str(value)
+    return connection
+
+
+# -- password -------------------------------------------------------------
 def _read_auth_password(authcfg):
     """Read the password stored under an auth config ID."""
     manager = QgsApplication.authManager()

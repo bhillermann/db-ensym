@@ -25,6 +25,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from . import config
+from .compat import password_echo_mode, standard_button
 from .models import MODE_GEOMETRY, MODE_PFI, RunParams
 from .qgis_io import (
     default_output_path,
@@ -304,7 +305,9 @@ class NvrmapDialog(QDialog):
             raise ValueError(
                 "Set the EVC benchmark workbook path in Settings before running."
             )
-        if not settings.db.host or not settings.db.database or not settings.db.username:
+        if not settings.db.service and (
+            not settings.db.host or not settings.db.database
+        ):
             raise ValueError("Set the database connection details in Settings first.")
 
         params = RunParams(
@@ -316,6 +319,7 @@ class NvrmapDialog(QDialog):
             collector=self.collectorEdit.text().strip(),
             gain_score=settings.gain_score,
             habitat_score=settings.habitat_score,
+            table_names=settings.tables,
         )
 
         gain_text = self.gainEdit.text().strip()
@@ -353,27 +357,53 @@ class NvrmapDialog(QDialog):
         if directory and not os.path.isdir(directory):
             raise ValueError(f"The output folder does not exist:\n{directory}")
         if os.path.exists(output_path):
+            yes = standard_button("Yes")
+            no = standard_button("No")
             answer = QMessageBox.question(
                 self,
                 "Overwrite?",
                 f"{os.path.basename(output_path)} already exists. Overwrite it?",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
+                yes | no,
+                no,
             )
-            if answer != QMessageBox.Yes:
+            if answer != yes:
                 raise ValueError("Cancelled: the output file already exists.")
         params.output_path = output_path
         return params
 
+    def _connects_without_password(self, db_settings):
+        """True when the service, pgpass or PGPASSWORD already covers the login."""
+        from .db import NvrmapDb
+
+        try:
+            db = NvrmapDb.connect(db_settings, password="", connect_timeout=5)
+        except Exception:  # noqa: BLE001 - any failure means we should ask
+            return False
+        db.close()
+        return True
+
     def _resolve_password(self, db_settings):
+        """Return the password to use, asking only when one is needed.
+
+        Returns None when the user cancels. An empty string means "no
+        password", which is what a service entry with pgpass needs.
+        """
         password = config.resolve_password(config.load_settings().authcfg)
         if password:
             return password
+        if db_settings.service and self._connects_without_password(db_settings):
+            return ""
+
+        target = (
+            f"service {db_settings.service}"
+            if db_settings.service
+            else f"{db_settings.username}@{db_settings.host}"
+        )
         typed, accepted = QInputDialog.getText(
             self,
             "Database password",
-            f"Password for {db_settings.username}@{db_settings.host}:",
-            QLineEdit.Password,
+            f"Password for {target}:",
+            password_echo_mode(),
         )
         return typed if accepted else None
 

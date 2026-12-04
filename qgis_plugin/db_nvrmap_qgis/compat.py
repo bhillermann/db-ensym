@@ -131,6 +131,51 @@ def geometry_from_wkb(wkb):
     return result if isinstance(result, QgsGeometry) else geometry
 
 
+def combo_no_insert_policy():
+    """The combo box policy that keeps typed text out of the item list.
+
+    Qt 5 exposes it as ``QComboBox.NoInsert``, Qt 6 as
+    ``QComboBox.InsertPolicy.NoInsert``.
+    """
+    from qgis.PyQt.QtWidgets import QComboBox
+
+    for path in ("NoInsert", "InsertPolicy.NoInsert"):
+        value = _resolve_quiet(QComboBox, path)
+        if value is not None:
+            return value
+    raise AttributeError("QComboBox has no NoInsert policy")
+
+
+def password_echo_mode():
+    """The line edit echo mode that masks typing.
+
+    Qt 5 exposes it as ``QLineEdit.Password``, Qt 6 as
+    ``QLineEdit.EchoMode.Password``.
+    """
+    from qgis.PyQt.QtWidgets import QLineEdit
+
+    for path in ("Password", "EchoMode.Password"):
+        value = _resolve_quiet(QLineEdit, path)
+        if value is not None:
+            return value
+    raise AttributeError("QLineEdit has no Password echo mode")
+
+
+def standard_button(name):
+    """Resolve a ``QMessageBox`` button by name across Qt 5 and Qt 6.
+
+    Qt 5 exposes ``QMessageBox.Yes``; Qt 6 expects
+    ``QMessageBox.StandardButton.Yes``.
+    """
+    from qgis.PyQt.QtWidgets import QMessageBox
+
+    for path in (name, f"StandardButton.{name}"):
+        value = _resolve_quiet(QMessageBox, path)
+        if value is not None:
+            return value
+    raise AttributeError(f"QMessageBox has no {name} button")
+
+
 def exec_dialog(dialog):
     """Run a modal dialog on both Qt 5 (``exec_``) and Qt 6 (``exec``)."""
     runner = getattr(dialog, "exec", None) or dialog.exec_

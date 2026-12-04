@@ -259,8 +259,15 @@ Constraints when changing it:
 - Output fields must match the schemas in `db_nvrmap/core.py`; the parity tests
   in `qgis_plugin/tests/test_parity.py` compare the plugin with `core` field by
   field and will fail if they drift.
+- Table names and the connection are configurable: `db.py` resolves each
+  configured name through the catalog (`to_regclass`) and builds SQL from the
+  quoted result, so nothing user supplied is interpolated into SQL. Column
+  names are still fixed.
+- `NvrmapDb.connect` takes a `DbSettings`; with a `service` set, libpq reads
+  host/port/database/user from `pg_service.conf`.
 - QGIS 3 and QGIS 4 differ (`QgsGeometry.fromWkb` became an instance method,
-  enums moved to `Qgis`); version differences belong in `compat.py`.
+  enums moved to `Qgis`, Qt 6 scoped its enums); version differences belong in
+  `compat.py`.
 
 Plugin tests:
 

@@ -6,9 +6,9 @@ from qgis.core import Qgis, QgsMessageLog, QgsTask
 from qgis.PyQt.QtCore import pyqtSignal
 
 from .attributes import build_records
-from .db import GEOMETRY_TABLES, PFI_TABLES, DatabaseError, NvrmapDb
+from .db import DatabaseError, NvrmapDb
 from .evc import EvcBenchmark
-from .models import MODE_GEOMETRY, RunParams, RunResult
+from .models import GEOMETRY_TABLES, MODE_GEOMETRY, PFI_TABLES, RunParams, RunResult
 from .qgis_io import write_shapefile
 from .schemas import DEFAULT_SRID, ENSYM_2017
 
@@ -59,33 +59,26 @@ class GenerateShapefileTask(QgsTask):
 
     def _run(self):
         params = self.params
-        self._log(
-            f"Connecting to {params.db.host}:{params.db.port}/{params.db.database} ..."
-        )
-        db = NvrmapDb.connect(
-            host=params.db.host,
-            port=params.db.port,
-            database=params.db.database,
-            username=params.db.username,
-            password=params.db.password,
-        )
+        if params.db.service:
+            target = f"service {params.db.service}"
+        else:
+            target = f"{params.db.host}:{params.db.port}/{params.db.database}"
+        self._log(f"Connecting to {target} ...")
+        db = NvrmapDb.connect(params.db, password=params.db.password)
         try:
-            tables = GEOMETRY_TABLES if params.mode == MODE_GEOMETRY else PFI_TABLES
-            missing = db.missing_tables(tables)
-            if missing:
-                raise DatabaseError(
-                    "The database is missing these tables: " + ", ".join(missing)
-                )
-            srid = db.parcel_srid()
+            keys = GEOMETRY_TABLES if params.mode == MODE_GEOMETRY else PFI_TABLES
+            tables = db.resolve_tables(params.table_names, keys)
+            self._log("Tables: " + ", ".join(f"{key} = {tables[key]}" for key in keys))
+            srid = db.parcel_srid(tables)
             if srid is not None and int(srid) != DEFAULT_SRID:
                 self._log(
-                    f"Warning: parcel_view.geom is SRID {srid}, but the plugin "
+                    f"Warning: the parcel geometry is SRID {srid}, but the plugin "
                     f"assumes {DEFAULT_SRID}."
                 )
             if params.mode == MODE_GEOMETRY:
-                rows, view_pfis = self._rows_from_polygons(db)
+                rows, view_pfis = self._rows_from_polygons(db, tables)
             else:
-                rows, view_pfis = self._rows_from_pfis(db)
+                rows, view_pfis = self._rows_from_pfis(db, tables)
         finally:
             db.close()
 
@@ -129,7 +122,7 @@ class GenerateShapefileTask(QgsTask):
         self.setProgress(100.0)
 
     # -- database passes -------------------------------------------------
-    def _rows_from_polygons(self, db):
+    def _rows_from_polygons(self, db, tables):
         """Clip each picked polygon against parcels, EVC and bioregions."""
         rows = []
         view_pfis = []
@@ -139,10 +132,10 @@ class GenerateShapefileTask(QgsTask):
             self.setProgress(90.0 * (index - 1) / max(total, 1))
             self._log(f"Processing {polygon.label} ({index}/{total}) ...")
 
-            if db.count_parcels(polygon.wkb) == 0:
+            if db.count_parcels(polygon.wkb, tables) == 0:
                 self._log(f"  No cadastral parcels intersect {polygon.label}, skipped.")
                 continue
-            found = db.fetch_for_geometry(polygon.wkb)
+            found = db.fetch_for_geometry(polygon.wkb, tables)
             if not found:
                 self._log(f"  No EVC/bioregion data for {polygon.label}, skipped.")
                 continue
@@ -161,18 +154,18 @@ class GenerateShapefileTask(QgsTask):
             )
         return rows, view_pfis
 
-    def _rows_from_pfis(self, db):
+    def _rows_from_pfis(self, db, tables):
         """Look parcels up by PFI, then clip them against EVC and bioregions."""
         pfis = list(dict.fromkeys(self.params.pfis))  # de-duplicate, keep order
         self._log(f"Resolving {len(pfis)} PFI value(s) ...")
-        view_pfis = db.resolve_parcel_pfis(pfis, self.params.property_view)
+        view_pfis = db.resolve_parcel_pfis(pfis, tables, self.params.property_view)
         if not view_pfis:
             raise ValueError("No parcel view PFIs matched the supplied PFI values.")
         view_pfis = list(dict.fromkeys(view_pfis))
 
         self._check_cancelled()
         self.setProgress(40.0)
-        rows = db.fetch_for_pfis(view_pfis)
+        rows = db.fetch_for_pfis(view_pfis, tables)
         if not rows:
             raise ValueError(
                 "No EVC/bioregion data was found for the resolved parcel view PFIs."

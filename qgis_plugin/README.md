@@ -12,7 +12,8 @@ writes the shapefile, then adds it to the map.
 - QGIS 3.22 or newer (developed against 4.0.3 and 3.44 LTR)
 - A PostGIS database with the tables the CLI needs: `parcel_view`,
   `nv1750_evc`, `bioregions`, and for PFI mode also `parcel_property`,
-  `parcel_detail` and `property_detail`
+  `parcel_detail` and `property_detail`. Table names are configurable, so a
+  database that uses different names is fine.
 - The EVC benchmark workbook (`EVC benchmark data - external use.xlsx`)
 
 No extra Python packages are needed. The plugin uses only what QGIS ships with:
@@ -44,14 +45,55 @@ To install by hand, unzip into your QGIS profile's plugin folder:
 
 | Setting | Notes |
 | --- | --- |
-| Host, port, database, user | Your PostGIS connection |
-| Password | Stored encrypted in the QGIS auth manager if you tick the box. Otherwise the plugin reads `NVRMAP_DB_PASSWORD` from the environment, or asks when a run starts |
+| Host, port, database, user | Used when the connection is not a service |
+| Service | A `pg_service.conf` entry, e.g. `vegdb`. When set, host, port, database and user come from the service file |
+| Copy a QGIS connection | Fills the fields above from a PostGIS connection you already have in QGIS, including its stored password |
+| Password | Stored encrypted in the QGIS auth manager if you tick the box. Otherwise the plugin reads `NVRMAP_DB_PASSWORD`, `pgpass` or `PGPASSWORD`, or asks when a run starts |
+| Table names | One field per table (see below) |
 | EVC benchmark workbook | Path to the Excel file used for BCS lookups |
 | Default project, collector | Prefill the main dialog (`prop_id` / `HH_PAI` and `cp` / `HH_CP`) |
 | Default gain score, habitat score | Used unless you override the gain score per run |
 | Default output folder | Where the suggested output path starts |
 
-**Test connection** checks the connection and reports any missing tables.
+**Test connection** connects, looks every table up, and reports the names it
+found (or which ones are missing).
+
+### Connecting with a service
+
+Choose **Service from pg_service.conf** and pick a service name. The list is
+read from the service files libpq uses:
+
+- `$PGSERVICEFILE` if set
+- `%APPDATA%\postgresql\.pg_service.conf` on Windows
+- `~/.pg_service.conf` and `/etc/postgresql-common/pg_service.conf` elsewhere
+
+If no password is stored and the service connects without one (service file,
+`pgpass` or `PGPASSWORD`), the plugin will not ask for it. **Copy a QGIS
+connection** fills in either a service name or the host details, and reuses the
+password QGIS already has for that connection.
+
+### Different table names
+
+Each of the six tables has its own field in Settings, so a newer database with
+different names works without code changes:
+
+| Role | Default |
+| --- | --- |
+| Parcel view | `parcel_view` |
+| EVC (1750) | `nv1750_evc` |
+| Bioregions | `bioregions` |
+| Parcel to property | `parcel_property` |
+| Parcel detail | `parcel_detail` |
+| Property detail | `property_detail` |
+
+Schema qualified names work (`gis.parcel_view`), and quoting works for case
+sensitive tables (`gis."ParcelView"`). Names are looked up in the catalog
+before any query runs, so a typo or a missing schema is reported up front
+instead of failing mid-run. Column names are assumed to be the ones the CLI
+uses (`pfi`, `view_pfi`, `pr_pfi`, `parcel_pfi`, `geom`, `evc`, `x_evcname`,
+`bioregcode`, `bioregion`).
+
+**Reset to defaults** puts the original names back.
 
 ## Use
 

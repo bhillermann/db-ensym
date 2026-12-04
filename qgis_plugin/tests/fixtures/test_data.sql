@@ -55,3 +55,16 @@ INSERT INTO bioregions (bioregcode, bioregion, geom) VALUES
 INSERT INTO property_detail (pfi, view_pfi) VALUES (100, 500), (101, 501);
 INSERT INTO parcel_property (pr_pfi, parcel_pfi) VALUES (100, 1), (101, 2);
 INSERT INTO parcel_detail (pfi, view_pfi) VALUES (1, 1), (2, 2);
+
+-- The same data under different table names, as a newer database might have.
+-- Views keep the contents identical so results can be compared directly.
+CREATE SCHEMA IF NOT EXISTS v2;
+CREATE OR REPLACE VIEW v2.parcels AS SELECT * FROM public.parcel_view;
+CREATE OR REPLACE VIEW v2.evc AS SELECT * FROM public.nv1750_evc;
+CREATE OR REPLACE VIEW v2.bioregion AS SELECT * FROM public.bioregions;
+CREATE OR REPLACE VIEW v2.parcel_property_link AS SELECT * FROM public.parcel_property;
+CREATE OR REPLACE VIEW v2.parcel_detail_v2 AS SELECT * FROM public.parcel_detail;
+CREATE OR REPLACE VIEW v2.property_detail_v2 AS SELECT * FROM public.property_detail;
+
+-- A case sensitive name, which only resolves when it is quoted.
+CREATE OR REPLACE VIEW v2."ParcelView" AS SELECT * FROM public.parcel_view;

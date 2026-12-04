@@ -81,6 +81,32 @@ def db(db_connection):
     wrapper._conn.rollback()
 
 
+@pytest.fixture
+def tables(db):
+    """The default table names, resolved against the sample database."""
+    from db_nvrmap_qgis.models import TableNames
+
+    return db.resolve_tables(TableNames())
+
+
+@pytest.fixture
+def service_file(tmp_path, db_settings, monkeypatch):
+    """A pg_service.conf pointing at the sample database, via PGSERVICEFILE."""
+    path = tmp_path / "pg_service.conf"
+    path.write_text(
+        "[nvrmap-test]\n"
+        f"host={db_settings['host']}\n"
+        f"port={db_settings['port']}\n"
+        f"dbname={db_settings['database']}\n"
+        f"user={db_settings['user']}\n"
+        "\n[other-service]\n"
+        "host=example.invalid\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PGSERVICEFILE", str(path))
+    return path
+
+
 @pytest.fixture(scope="session")
 def qgis_app():
     """A headless QgsApplication, skipped when PyQGIS is not installed."""
