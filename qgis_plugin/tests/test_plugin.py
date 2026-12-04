@@ -1,6 +1,7 @@
 """End-to-end tests for the background task, the dialog and the plugin wiring."""
 
 import os
+from dataclasses import replace
 
 import pytest
 
@@ -19,6 +20,7 @@ from db_nvrmap_qgis.models import (  # noqa: E402
 from db_nvrmap_qgis.qgis_io import load_shapefile_layer, selected_polygons  # noqa: E402
 from db_nvrmap_qgis.schemas import ENSYM_2017, NVRMAP  # noqa: E402
 from db_nvrmap_qgis.task import GenerateShapefileTask  # noqa: E402
+from fixture_names import FIXTURE_COLUMNS, FIXTURE_TABLES  # noqa: E402
 from qgis.core import (  # noqa: E402
     QgsFeature,
     QgsGeometry,
@@ -125,6 +127,7 @@ def settings(db_settings, evc_workbook, tmp_path, monkeypatch):
             database=db_settings["database"],
             username=db_settings["user"],
             password=db_settings["password"],
+            service="",
         ),
         evc_path=evc_workbook,
         project="Scenario Test",
@@ -133,6 +136,8 @@ def settings(db_settings, evc_workbook, tmp_path, monkeypatch):
         habitat_score=0.4,
         output_dir=str(tmp_path),
         add_to_map=False,
+        tables=FIXTURE_TABLES,
+        columns=dict(FIXTURE_COLUMNS),
     )
     monkeypatch.setattr(config, "load_settings", lambda: values)
     return values
@@ -156,6 +161,8 @@ def base_params(settings, tmp_path, name="out.shp", output_format=NVRMAP):
         collector=settings.collector,
         gain_score=settings.gain_score,
         habitat_score=settings.habitat_score,
+        table_names=settings.tables,
+        columns=dict(settings.columns),
     )
 
 
@@ -335,7 +342,12 @@ def test_task_reports_polygons_outside_any_parcel(qgis_app, settings, tmp_path):
 def test_task_reports_a_bad_connection(qgis_app, settings, tmp_path):
     params = base_params(settings, tmp_path, "bad.shp")
     params.db = DbSettings(
-        host="127.0.0.1", port=1, database="nope", username="nobody", password=""
+        host="127.0.0.1",
+        port=1,
+        database="nope",
+        username="nobody",
+        password="",
+        service="",
     )
     params.mode = MODE_PFI
     params.pfis = ["1"]
@@ -381,7 +393,7 @@ def test_task_reports_a_missing_table(qgis_app, settings, tmp_path):
     params = base_params(settings, tmp_path, "missing.shp")
     params.mode = MODE_PFI
     params.pfis = ["1"]
-    params.table_names = TableNames(parcel_view="not_a_table")
+    params.table_names = replace(FIXTURE_TABLES, parcel_view="not_a_table")
 
     task, finished, _ = run_task(params)
     assert finished is False
@@ -531,7 +543,7 @@ def test_dialog_requires_an_evc_workbook_for_ensym_2017(qgis_app, monkeypatch):
 def test_dialog_requires_database_settings(qgis_app, monkeypatch):
     from db_nvrmap_qgis.dialog import NvrmapDialog
 
-    values = config.PluginSettings(db=DbSettings(host="", database=""))
+    values = config.PluginSettings(db=DbSettings(host="", database="", service=""))
     monkeypatch.setattr(config, "load_settings", lambda: values)
     iface = StubIface()
     layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])

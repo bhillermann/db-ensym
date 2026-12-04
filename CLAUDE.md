@@ -270,7 +270,13 @@ Constraints when changing it:
   each configured name through the catalog (`to_regclass` / `pg_attribute`) and
   builds SQL from the quoted result, so nothing user supplied is interpolated
   into SQL. `COLUMN_ROLES` in `models.py` is the single list of configurable
-  columns; `default_columns()` gives the CLI names.
+  columns; `default_columns()` gives their built-in names.
+- The built-in defaults are the VicMap Vegetation Link service and names
+  (`vicmap_vegetationlink`, the `vicmap.*` tables and `bioregion_code` /
+  `property_pfi` columns). They live in `models.py`; `config.load_settings`
+  reads its fallbacks from those dataclasses. The sample database in
+  `tests/fixtures/test_data.sql` keeps short public names, so tests pass
+  `tests/fixture_names.py` explicitly.
 - `NvrmapDb.connect` takes a `DbSettings`; with a `service` set, libpq reads
   host/port/database/user from `pg_service.conf`.
 - Output is a memory layer by default. `RunParams.output_path` empty means the

@@ -16,6 +16,7 @@ for path in (PLUGIN_DIR, TESTS_DIR):
     if path not in sys.path:
         sys.path.insert(0, path)
 
+from fixture_names import FIXTURE_COLUMNS, FIXTURE_TABLES  # noqa: E402
 from xlsx_helper import write_workbook  # noqa: E402
 
 #: The EVC benchmark layout the CLI relies on: a BIOEVCCODE column anywhere,
@@ -83,18 +84,14 @@ def db(db_connection):
 
 @pytest.fixture
 def tables(db):
-    """The default table names, resolved against the sample database."""
-    from db_nvrmap_qgis.models import TableNames
-
-    return db.resolve_tables(TableNames())
+    """The sample database's table names, resolved against the database."""
+    return db.resolve_tables(FIXTURE_TABLES)
 
 
 @pytest.fixture
 def schema(db):
-    """The default table and column names, resolved against the database."""
-    from db_nvrmap_qgis.models import TableNames, default_columns
-
-    return db.resolve_schema(TableNames(), default_columns())
+    """The sample database's table and column names, resolved."""
+    return db.resolve_schema(FIXTURE_TABLES, FIXTURE_COLUMNS)
 
 
 @pytest.fixture
