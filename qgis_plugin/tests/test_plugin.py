@@ -24,6 +24,7 @@ from qgis.core import (  # noqa: E402
     QgsProject,
     QgsVectorLayer,
 )
+from qgis.gui import QgisInterface  # noqa: E402
 from qgis.PyQt.QtCore import QObject, pyqtSignal  # noqa: E402
 from qgis.PyQt.QtWidgets import QWidget  # noqa: E402
 
@@ -60,10 +61,21 @@ class StubMessageBar:
         self.messages.append(args)
 
 
-class StubIface(QObject):
-    """Just enough of ``qgis.utils.iface`` for the plugin and dialog."""
+#: Every member the real ``QgisInterface`` offers, captured at import time.
+#: Consulting this frozen set keeps the stub's guard below safe during
+#: interpreter teardown, when touching the QGIS classes can crash.
+IFACE_MEMBERS = frozenset(dir(QgisInterface))
 
-    selectionChanged = pyqtSignal(object, object, bool)
+
+class StubIface(QObject):
+    """Just enough of ``qgis.utils.iface`` for the plugin and dialog.
+
+    Any attribute the plugin asks for that the real ``QgisInterface`` does not
+    have raises ``AttributeError``, so mistakes like reaching for a signal that
+    only exists on ``QgsVectorLayer`` fail here instead of on a user's machine.
+    """
+
+    currentLayerChanged = pyqtSignal(object)
 
     def __init__(self):
         super().__init__()
@@ -72,6 +84,13 @@ class StubIface(QObject):
         self._active_layer = None
         self.toolbar = []
         self.menu = []
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        if name not in IFACE_MEMBERS:
+            raise AttributeError(f"QgisInterface has no attribute {name!r}")
+        raise AttributeError(f"StubIface does not implement {name!r}")
 
     def mainWindow(self):
         return self._window
@@ -272,6 +291,9 @@ def test_task_reports_a_bad_connection(qgis_app, settings, tmp_path):
 
 
 # -- the dialog -----------------------------------------------------------
+# Every dialog is shown straight after it is built, as the plugin does. On
+# Qt 6 a dialog that is constructed but never shown can crash during
+# garbage collection at interpreter teardown.
 def test_dialog_collects_geometry_input(qgis_app, settings, tmp_path):
     from db_nvrmap_qgis.dialog import NvrmapDialog
 
@@ -287,6 +309,7 @@ def test_dialog_collects_geometry_input(qgis_app, settings, tmp_path):
     iface._active_layer = layer
 
     dialog = NvrmapDialog(iface)
+    dialog.show()
     assert dialog.current_layer() is layer
     assert "2 selected" in dialog.selectionLabel.text()
 
@@ -317,6 +340,7 @@ def test_dialog_collects_pfi_input(qgis_app, settings, tmp_path):
     iface._active_layer = layer
 
     dialog = NvrmapDialog(iface)
+    dialog.show()
     dialog.pfiRadio.setChecked(True)
     dialog.pfiFieldCombo.setCurrentText("pfi")
     dialog.propertyRadio.setChecked(True)
@@ -339,6 +363,7 @@ def test_dialog_requires_a_selection(qgis_app, settings):
     iface._active_layer = layer
 
     dialog = NvrmapDialog(iface)
+    dialog.show()
     assert "Nothing selected" in dialog.selectionLabel.text()
     with pytest.raises(ValueError, match="Select the polygon features"):
         dialog._collect_params()
@@ -355,6 +380,7 @@ def test_dialog_requires_settings(qgis_app, monkeypatch):
     iface._active_layer = layer
 
     dialog = NvrmapDialog(iface)
+    dialog.show()
     with pytest.raises(ValueError, match="EVC benchmark"):
         dialog._collect_params()
     dialog.close()
@@ -369,6 +395,7 @@ def test_dialog_rejects_a_bad_gain_score(qgis_app, settings, tmp_path):
     iface._active_layer = layer
 
     dialog = NvrmapDialog(iface)
+    dialog.show()
     dialog.gainEdit.setText("high")
     dialog.outputEdit.setText(str(tmp_path / "out.shp"))
     with pytest.raises(ValueError, match="gain score must be a number"):
@@ -377,10 +404,32 @@ def test_dialog_rejects_a_bad_gain_score(qgis_app, settings, tmp_path):
 
 
 # -- the plugin -----------------------------------------------------------
+def test_plugin_only_uses_real_iface_members(qgis_app):
+    """Guards against reaching for iface members that do not exist."""
+    for name in (
+        "mainWindow",
+        "activeLayer",
+        "messageBar",
+        "addToolBarIcon",
+        "removeToolBarIcon",
+        "addPluginToVectorMenu",
+        "removePluginVectorMenu",
+        "currentLayerChanged",
+    ):
+        assert hasattr(QgisInterface, name), f"QgisInterface has no {name}"
+    # The selection signal lives on the layer, not on the interface.
+    assert not hasattr(QgisInterface, "selectionChanged")
+    assert hasattr(QgsVectorLayer, "selectionChanged")
+
+
 def test_plugin_wiring(qgis_app):
     from db_nvrmap_qgis import classFactory
 
     iface = StubIface()
+    first = memory_layer(name="first", features=[(box_wkt(0, 0, 10, 10), [])])
+    second = memory_layer(name="second", features=[(box_wkt(0, 0, 10, 10), [])])
+    iface._active_layer = first
+
     plugin = classFactory(iface)
     plugin.initGui()
     assert len(iface.toolbar) == 1
@@ -388,10 +437,64 @@ def test_plugin_wiring(qgis_app):
 
     plugin.open_dialog()
     assert plugin.dialog is not None
+    assert plugin.dialog.current_layer() is first
 
-    iface.selectionChanged.emit(None, None, False)  # must not raise
+    # Changing the active layer makes the open dialog follow it.
+    iface._active_layer = second
+    iface.currentLayerChanged.emit(second)
+    assert plugin.dialog.current_layer() is second
 
     plugin.unload()
     assert iface.toolbar == []
     assert iface.menu == []
     assert plugin.dialog is None
+
+
+def test_dialog_follows_the_layer_selection(qgis_app):
+    from db_nvrmap_qgis.dialog import NvrmapDialog
+    from qgis.PyQt.QtTest import QTest
+
+    iface = StubIface()
+    layer = memory_layer(
+        name="sites",
+        features=[
+            (box_wkt(0, 0, 400, 200), []),
+            (box_wkt(400, 0, 600, 200), []),
+        ],
+    )
+    iface._active_layer = layer
+
+    dialog = NvrmapDialog(iface)
+    dialog.show()
+    assert dialog._selectionTimer.isActive()
+    assert "Nothing selected" in dialog.selectionLabel.text()
+
+    layer.selectAll()
+    QTest.qWait(700)  # let the poll timer tick
+    assert "2 selected" in dialog.selectionLabel.text()
+
+    layer.removeSelection()
+    QTest.qWait(700)
+    assert "Nothing selected" in dialog.selectionLabel.text()
+
+    dialog.close()
+    assert not dialog._selectionTimer.isActive()
+
+
+def test_dialog_stops_following_once_a_layer_is_picked(qgis_app):
+    from db_nvrmap_qgis.dialog import NvrmapDialog
+
+    iface = StubIface()
+    first = memory_layer(name="first", features=[(box_wkt(0, 0, 10, 10), [])])
+    second = memory_layer(name="second", features=[(box_wkt(0, 0, 10, 10), [])])
+    iface._active_layer = first
+
+    dialog = NvrmapDialog(iface)
+    dialog.show()
+    dialog.layerCombo.setCurrentIndex(dialog.layerCombo.findData(second.id()))
+    dialog._on_layer_activated()  # what the combo emits when a user picks
+
+    iface._active_layer = first
+    dialog.follow_active_layer()
+    assert dialog.current_layer() is second
+    dialog.close()

@@ -3,6 +3,7 @@
 import os
 
 from qgis.core import QgsApplication, QgsProject
+from qgis.PyQt.QtCore import QTimer
 from qgis.PyQt.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -44,7 +45,12 @@ class NvrmapDialog(QDialog):
         self.iface = iface
         self._task = None
         self._output_edited = False
-
+        self._layer_pinned = False
+        # The selection count is polled while the dialog is visible rather than
+        # wired to each layer's selectionChanged signal: layers come and go
+        # with the project, and a dialog that outlives them (or is garbage
+        # collected alongside them) is a good way to crash Qt 6.
+        self._selectionTimer = None
         self.setWindowTitle("db-nvrmap")
         self.setMinimumWidth(560)
         self._build_ui()
@@ -60,6 +66,7 @@ class NvrmapDialog(QDialog):
 
         self.layerCombo = QComboBox()
         self.layerCombo.currentIndexChanged.connect(self._on_layer_changed)
+        self.layerCombo.activated.connect(self._on_layer_activated)
         self.selectionLabel = QLabel("")
         layer_row = QHBoxLayout()
         layer_row.addWidget(self.layerCombo, 1)
@@ -170,6 +177,7 @@ class NvrmapDialog(QDialog):
         active = self.iface.activeLayer() if self.iface else None
         if active not in layers:
             active = None
+        self._layer_pinned = False
 
         self.layerCombo.blockSignals(True)
         self.layerCombo.clear()
@@ -201,6 +209,22 @@ class NvrmapDialog(QDialog):
         else:
             self.selectionLabel.setText("Nothing selected")
 
+    def _on_layer_activated(self, *_):
+        """The user picked a layer, so stop following the active layer."""
+        self._layer_pinned = True
+
+    def follow_active_layer(self):
+        """Switch to the active layer, unless the user picked one explicitly."""
+        if self._layer_pinned or self.iface is None:
+            return
+        layer = self.iface.activeLayer()
+        if layer is None:
+            return
+        index = self.layerCombo.findData(layer.id())
+        if index < 0 or index == self.layerCombo.currentIndex():
+            return
+        self.layerCombo.setCurrentIndex(index)
+
     def _on_layer_changed(self, *_):
         layer = self.current_layer()
         self.pfiFieldCombo.clear()
@@ -209,6 +233,25 @@ class NvrmapDialog(QDialog):
                 self.pfiFieldCombo.addItem(field.name())
         self.refresh_selection()
         self._update_output_path()
+
+    def _ensure_selection_timer(self):
+        """Create the poll timer on first use, so it only exists once shown."""
+        if self._selectionTimer is None:
+            self._selectionTimer = QTimer(self)
+            self._selectionTimer.setInterval(500)
+            self._selectionTimer.timeout.connect(self.refresh_selection)
+        return self._selectionTimer
+
+    def showEvent(self, event):
+        """Start watching the selection while the dialog is on screen."""
+        super().showEvent(event)
+        self.refresh_selection()
+        self._ensure_selection_timer().start()
+
+    def hideEvent(self, event):
+        if self._selectionTimer is not None:
+            self._selectionTimer.stop()
+        super().hideEvent(event)
 
     def _on_mode_changed(self, *_):
         use_pfi = self.pfiRadio.isChecked()

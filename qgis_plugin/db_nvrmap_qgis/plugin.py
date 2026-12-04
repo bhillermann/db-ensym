@@ -33,12 +33,14 @@ class DbNvrmapPlugin:
         self.settings_action.triggered.connect(self.open_settings)
         self.iface.addPluginToVectorMenu(self.MENU, self.settings_action)
 
-        self.iface.selectionChanged.connect(self._on_selection_changed)
+        # Note: selection changes are watched on the layer itself (see
+        # NvrmapDialog); QgisInterface only tells us about the active layer.
+        self.iface.currentLayerChanged.connect(self._on_current_layer_changed)
 
     def unload(self):
         """Remove everything the plugin added to QGIS."""
         try:
-            self.iface.selectionChanged.disconnect(self._on_selection_changed)
+            self.iface.currentLayerChanged.disconnect(self._on_current_layer_changed)
         except (TypeError, RuntimeError):
             pass
         self.iface.removePluginVectorMenu(self.MENU, self.action)
@@ -68,6 +70,6 @@ class DbNvrmapPlugin:
         if exec_dialog(dialog) and self.dialog is not None:
             self.dialog.refresh_layers()
 
-    def _on_selection_changed(self, *_):
+    def _on_current_layer_changed(self, *_):
         if self.dialog is not None and self.dialog.isVisible():
-            self.dialog.refresh_selection()
+            self.dialog.follow_active_layer()
