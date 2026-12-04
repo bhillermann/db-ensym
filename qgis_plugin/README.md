@@ -14,10 +14,12 @@ writes the shapefile, then adds it to the map.
   `nv1750_evc`, `bioregions`, and for PFI mode also `parcel_property`,
   `parcel_detail` and `property_detail`. Table and column names are
   configurable, so a database that uses different names is fine.
-- The EVC benchmark workbook (`EVC benchmark data - external use.xlsx`). The
-  BCS column is found by its heading (`BCS`, `BCS1`, `BCS2` or a conservation
-  status heading), so newer workbook layouts with fewer columns, a cover sheet
-  or title rows above the table also work.
+- For EnSym 2017 output, the EVC benchmark workbook
+  (`EVC benchmark data - external use.xlsx`). The BCS column is found by its
+  heading (`BCS`, `BCS1`, `BCS2` or a conservation status heading), so newer
+  workbook layouts with fewer columns, a cover sheet or title rows above the
+  table also work. NVRMap and EnSym 2013 do not write a BCS and do not read the
+  workbook, so any path is ignored for those formats.
 
 No extra Python packages are needed. The plugin uses only what QGIS ships with:
 PyQGIS, `psycopg2`, and the standard library. The workbook is read with
@@ -53,7 +55,7 @@ To install by hand, unzip into your QGIS profile's plugin folder:
 | Copy a QGIS connection | Fills the fields above from a PostGIS connection you already have in QGIS, including its stored password |
 | Password | Stored encrypted in the QGIS auth manager if you tick the box. Otherwise the plugin reads `NVRMAP_DB_PASSWORD`, `pgpass` or `PGPASSWORD`, or asks when a run starts |
 | Table and column names | One field per table and per column (see below) |
-| EVC benchmark workbook | Path to the Excel file used for BCS lookups |
+| EVC benchmark workbook | Path to the Excel file used for BCS lookups in EnSym 2017; ignored by NVRMap and EnSym 2013 |
 | Default project, collector | Prefill the main dialog (`prop_id` / `HH_PAI` and `cp` / `HH_CP`) |
 | Default gain score, habitat score | Used unless you override the gain score per run |
 | Default output folder | Where the suggested output path starts |

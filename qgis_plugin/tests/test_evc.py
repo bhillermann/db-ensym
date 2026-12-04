@@ -153,6 +153,16 @@ def test_no_bcs_column_in_a_narrow_workbook(tmp_path):
         EvcBenchmark.from_xlsx(path)
 
 
+def test_bioevc_heading_is_accepted(tmp_path):
+    """Some extracts call the same column BIOEVC instead of BIOEVCCODE."""
+    header = ["BIOEVC", "BIOREGION", "EVCNAME", "BCS"]
+    rows = [["GipP0011", "Gippsland Plain", "EVC 11", "Endangered"]]
+    benchmark = EvcBenchmark.from_xlsx(
+        write_workbook(tmp_path / "bioevc.xlsx", header, rows)
+    )
+    assert benchmark.bcs("GipP0011") == "E"
+
+
 def test_biogevccode_column_name_is_case_insensitive(tmp_path):
     header = ["evc", "code", "bioevccode", "region", "name", "bcs"]
     rows = [["11", "0011", "GipP0011", "Gippsland Plain", "EVC 11", "Endangered"]]

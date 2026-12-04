@@ -238,6 +238,41 @@ def _today():
     return date.today().isoformat()
 
 
+def test_task_nvrmap_does_not_need_the_evc_workbook(qgis_app, settings, tmp_path):
+    """NVRMap does not write a BCS, so a bad workbook path must not block it."""
+    layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])
+    layer.selectAll()
+    params = base_params(settings, tmp_path, "no_evc.shp")
+    params.mode = MODE_GEOMETRY
+    params.polygons = selected_polygons(layer)
+    params.evc_path = str(tmp_path / "not-there.xlsx")
+
+    task, finished, messages = run_task(params)
+    assert finished is True, task.error
+    assert task.result.written == 3
+    assert not any("EVC benchmark workbook" in message for message in messages)
+
+
+def test_task_ensym_2017_reports_an_unusable_workbook(qgis_app, settings, tmp_path):
+    from xlsx_helper import write_workbook
+
+    workbook = write_workbook(
+        tmp_path / "wrong.xlsx",
+        ["Bioregion", "EVC Name", "veg_code", "Woody"],
+        [],
+    )
+    layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])
+    layer.selectAll()
+    params = base_params(settings, tmp_path, "bad_evc.shp", ENSYM_2017)
+    params.mode = MODE_GEOMETRY
+    params.polygons = selected_polygons(layer)
+    params.evc_path = workbook
+
+    task, finished, _ = run_task(params)
+    assert finished is False
+    assert "BIOEVCCODE" in task.error
+
+
 def test_task_two_polygons_become_two_sites(qgis_app, settings, tmp_path):
     layer = memory_layer(
         features=[
@@ -414,7 +449,7 @@ def test_dialog_requires_a_selection(qgis_app, settings):
     dialog.close()
 
 
-def test_dialog_requires_settings(qgis_app, monkeypatch):
+def test_dialog_requires_an_evc_workbook_for_ensym_2017(qgis_app, monkeypatch):
     from db_nvrmap_qgis.dialog import NvrmapDialog
 
     monkeypatch.setattr(config, "load_settings", lambda: config.PluginSettings())
@@ -425,7 +460,25 @@ def test_dialog_requires_settings(qgis_app, monkeypatch):
 
     dialog = NvrmapDialog(iface)
     dialog.show()
+    dialog.formatCombo.setCurrentIndex(dialog.formatCombo.findData(ENSYM_2017))
     with pytest.raises(ValueError, match="EVC benchmark"):
+        dialog._collect_params()
+    dialog.close()
+
+
+def test_dialog_requires_database_settings(qgis_app, monkeypatch):
+    from db_nvrmap_qgis.dialog import NvrmapDialog
+
+    values = config.PluginSettings(db=DbSettings(host="", database=""))
+    monkeypatch.setattr(config, "load_settings", lambda: values)
+    iface = StubIface()
+    layer = memory_layer(features=[(box_wkt(0, 0, 400, 200), [])])
+    layer.selectAll()
+    iface._active_layer = layer
+
+    dialog = NvrmapDialog(iface)
+    dialog.show()
+    with pytest.raises(ValueError, match="database connection"):
         dialog._collect_params()
     dialog.close()
 

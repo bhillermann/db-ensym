@@ -34,7 +34,7 @@ from .qgis_io import (
     polygon_layers,
     selected_polygons,
 )
-from .schemas import FORMAT_LABELS
+from .schemas import ENSYM_2017, FORMAT_LABELS
 from .task import GenerateShapefileTask
 
 
@@ -301,9 +301,15 @@ class NvrmapDialog(QDialog):
             raise ValueError("Choose a polygon layer first.")
 
         settings = config.load_settings()
-        if not settings.evc_path or not os.path.isfile(settings.evc_path):
+        output_format = self.formatCombo.currentData()
+        # Only EnSym 2017 writes a BCS value; the other formats do not read the
+        # workbook at all, so do not block them on it.
+        if output_format == ENSYM_2017 and (
+            not settings.evc_path or not os.path.isfile(settings.evc_path)
+        ):
             raise ValueError(
-                "Set the EVC benchmark workbook path in Settings before running."
+                "Set the EVC benchmark workbook path in Settings before running "
+                "an EnSym 2017 job."
             )
         if not settings.db.service and (
             not settings.db.host or not settings.db.database

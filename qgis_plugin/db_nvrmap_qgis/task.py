@@ -89,8 +89,13 @@ class GenerateShapefileTask(QgsTask):
         self._log(f"{len(rows)} EVC/bioregion polygon(s) across {len(view_pfis)} site(s).")
 
         self._check_cancelled()
-        self._log("Reading the EVC benchmark workbook ...")
-        benchmark = EvcBenchmark.from_xlsx(params.evc_path)
+        # Only EnSym 2017 writes a conservation status, so only that format
+        # needs the benchmark workbook. NVRMap and EnSym 2013 must keep working
+        # even when the configured workbook is a different kind of spreadsheet.
+        benchmark = None
+        if params.output_format == ENSYM_2017:
+            self._log("Reading the EVC benchmark workbook ...")
+            benchmark = EvcBenchmark.from_xlsx(params.evc_path)
 
         records = build_records(
             rows,
@@ -100,7 +105,7 @@ class GenerateShapefileTask(QgsTask):
             collector=params.collector,
             gain_score=params.gain_score,
             habitat_score=params.habitat_score,
-            bcs_lookup=benchmark.bcs if params.output_format == ENSYM_2017 else None,
+            bcs_lookup=benchmark.bcs if benchmark is not None else None,
         )
 
         self._check_cancelled()

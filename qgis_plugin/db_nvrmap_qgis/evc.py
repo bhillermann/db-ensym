@@ -26,6 +26,8 @@ import zipfile
 from xml.etree import ElementTree
 
 BIOEVCCODE_COLUMN = "BIOEVCCODE"
+#: Alternate headings for the same column, compared after normalising.
+CODE_HEADINGS = (BIOEVCCODE_COLUMN, "BIOEVC")
 BCS_COLUMN_INDEX = 5
 DEFAULT_BCS = "LC"
 
@@ -152,13 +154,18 @@ def _normalise_heading(value):
     return re.sub(r"[\s_]+", "", str(value)).upper()
 
 
+def _code_index(header):
+    """Return the index of the BIOEVCCODE column, or None."""
+    headings = [_normalise_heading(name) for name in header]
+    for wanted in CODE_HEADINGS:
+        if wanted in headings:
+            return headings.index(wanted)
+    return None
+
+
 def _has_bioevccode(header):
-    """Whether a header row contains the BIOEVCCODE heading."""
-    return any(
-        _normalise_heading(name) == BIOEVCCODE_COLUMN
-        for name in header
-        if name is not None
-    )
+    """Whether a header row contains a bioevc code heading."""
+    return _code_index(header) is not None
 
 
 def _header_index(rows):
@@ -289,13 +296,13 @@ class EvcBenchmark:
 
     def __init__(self, header, rows):
         names = [str(name).strip() for name in header]
-        normalised = [_normalise_heading(name) for name in names]
-        if BIOEVCCODE_COLUMN not in normalised:
+        code_index = _code_index(header)
+        if code_index is None:
             raise ValueError(
-                f"Column {BIOEVCCODE_COLUMN} not found in the EVC benchmark "
-                f"workbook (found: {', '.join(names) or 'no columns'})"
+                f"Column {BIOEVCCODE_COLUMN} (or BIOEVC) not found in the EVC "
+                f"benchmark workbook (found: {', '.join(names) or 'no columns'})"
             )
-        self._code_index = normalised.index(BIOEVCCODE_COLUMN)
+        self._code_index = code_index
 
         bcs_index = _find_bcs_column(names)
         if bcs_index is None:

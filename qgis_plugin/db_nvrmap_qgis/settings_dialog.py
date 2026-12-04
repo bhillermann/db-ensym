@@ -155,7 +155,7 @@ class SettingsDialog(QDialog):
         evc_row = QHBoxLayout()
         evc_row.addWidget(self.evcPathEdit, 1)
         evc_row.addWidget(evc_browse)
-        other_form.addRow("EVC benchmark workbook", evc_row)
+        other_form.addRow("EVC benchmark workbook (EnSym 2017)", evc_row)
 
         self.projectEdit = QLineEdit()
         self.collectorEdit = QLineEdit()
