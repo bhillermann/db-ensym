@@ -67,21 +67,31 @@ def _flag(settings, name, default):
 
 
 def load_settings():
-    """Read the plugin settings from QGIS."""
+    """Read the plugin settings from QGIS.
+
+    When a value has never been saved, the defaults come from the dataclasses
+    in :mod:`models`, so a deployment's names only need changing in one place.
+    """
     settings = QgsSettings()
+    defaults = DbSettings()
     db = DbSettings(
-        host=_text(settings, "db/host", "localhost"),
-        port=int(_number(settings, "db/port", 5432)),
-        database=_text(settings, "db/name", "gisdb"),
-        username=_text(settings, "db/user", ""),
-        service=_text(settings, "db/service", ""),
+        host=_text(settings, "db/host", defaults.host),
+        port=int(_number(settings, "db/port", defaults.port)),
+        database=_text(settings, "db/name", defaults.database),
+        username=_text(settings, "db/user", defaults.username),
+        service=_text(settings, "db/service", defaults.service),
     )
+    default_tables = TableNames()
     tables = TableNames(
-        **{key: _text(settings, f"tables/{key}", key) for key in PFI_TABLES}
+        **{
+            key: _text(settings, f"tables/{key}", getattr(default_tables, key))
+            for key in PFI_TABLES
+        }
     )
+    column_defaults = default_columns()
     columns = {
         key: _text(settings, f"columns/{key}", default)
-        for key, _table, default, _label in COLUMN_ROLES
+        for key, default in column_defaults.items()
     }
     return PluginSettings(
         db=db,

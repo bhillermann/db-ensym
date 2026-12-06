@@ -11,9 +11,9 @@ shapefile** to write it to disk instead.
 ## Requirements
 
 - QGIS 3.22 or newer (developed against 4.0.3 and 3.44 LTR)
-- A PostGIS database with the tables the CLI needs: `parcel_view`,
-  `nv1750_evc`, `bioregions`, and for PFI mode also `parcel_property`,
-  `parcel_detail` and `property_detail`. Table and column names are
+- A PostGIS database with the parcel, EVC and bioregion tables, and for PFI
+  mode also the parcel/property link tables. The built-in defaults are the
+  VicMap Vegetation Link names (see below); every table and column name is
   configurable, so a database that uses different names is fine.
 - For EnSym 2017 output, the EVC benchmark workbook
   (`EVC benchmark data - external use.xlsx`). The BCS column is found by its
@@ -56,7 +56,7 @@ To install by hand, unzip into your QGIS profile's plugin folder:
 | Setting | Notes |
 | --- | --- |
 | Host, port, database, user | Used when the connection is not a service |
-| Service | A `pg_service.conf` entry, e.g. `vegdb`. When set, host, port, database and user come from the service file |
+| Service | A `pg_service.conf` entry, default `vicmap_vegetationlink`. When set, host, port, database and user come from the service file |
 | Copy a QGIS connection | Fills the fields above from a PostGIS connection you already have in QGIS, including its stored password |
 | Password | Stored encrypted in the QGIS auth manager if you tick the box. Otherwise the plugin reads `NVRMAP_DB_PASSWORD`, `pgpass` or `PGPASSWORD`, or asks when a run starts |
 | Table and column names | One field per table and per column (see below) |
@@ -94,32 +94,31 @@ changes:
 
 | Role | Default |
 | --- | --- |
-| Parcel view | `parcel_view` |
-| EVC (1750) | `nv1750_evc` |
-| Bioregions | `bioregions` |
-| Parcel to property | `parcel_property` |
-| Parcel detail | `parcel_detail` |
-| Property detail | `property_detail` |
+| Parcel view | `vicmap.vmprop_parcel_view` |
+| EVC (1750) | `vicmap.florafauna1_nv1750_evcbcs` |
+| Bioregions | `vicmap.florafauna1_vbioreg100` |
+| Parcel to property | `vicmap.vmprop_parcel_property` |
+| Parcel detail | `vicmap.vmprop_parcel` |
+| Property detail | `vicmap.vmprop_property` |
 
 | Column | Default |
 | --- | --- |
 | Parcel PFI, parcel geometry | `pfi`, `geom` |
 | EVC code, EVC geometry | `evc`, `geom` |
-| Bioregion code, bioregion geometry | `bioregcode`, `geom` |
-| Property PFI, parcel PFI | `pr_pfi`, `parcel_pfi` |
+| Bioregion code, bioregion geometry | `bioregion_code`, `geom` |
+| Property PFI, parcel PFI | `property_pfi`, `parcel_pfi` |
 | Parcel detail PFI, parcel view PFI | `pfi`, `view_pfi` |
 | Property detail PFI, property view PFI | `pfi`, `view_pfi` |
 
-Schema qualified names work (`gis.parcel_view`), and quoting works for case
-sensitive names (`gis."ParcelView"`, `"BioRegCode"`). Names are looked up in
-the catalog before any query runs, so a typo or a missing schema is reported up
-front instead of failing mid-run. A name that differs only in case is accepted
-and matched to the real spelling.
+Schema qualified names work (`vicmap.vmprop_parcel_view`), and quoting works
+for case sensitive names (`gis."ParcelView"`, `"BioRegCode"`). Names are looked
+up in the catalog before any query runs, so a typo or a missing schema is
+reported up front instead of failing mid-run. A name that differs only in case
+is accepted and matched to the real spelling.
 
-Some databases name the bioregion code column `bioregion` rather than
-`bioregcode`. In that case set **Bioregions: Bioregion code** to `bioregion`.
-The output field is still called `bioregcode`, as required by the output
-schemas.
+If your database uses different names, change them in Settings. The output
+field is still called `bioregcode`, whatever the source column is called, as
+required by the output schemas.
 
 **Reset names to defaults** puts the original table and column names back.
 
